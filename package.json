@@ -1,0 +1,25 @@
+{
+  "name": "ibcs-looker-visualizations",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "IBCS-compliant Looker Custom Visualizations (Time-Series Variance, Structural Variance Bar & Small Multiples, Waterfall / Bridge, Financial Variance Table) built with TypeScript and pure SVG.",
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build_vite.mjs",
+    "dev": "vite",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "d3-array": "^3.2.4",
+    "d3-scale": "^4.0.2"
+  },
+  "devDependencies": {
+    "@types/d3-array": "^3.2.1",
+    "@types/d3-scale": "^4.0.8",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.8",
+    "vitest": "^2.1.4"
+  }
+}

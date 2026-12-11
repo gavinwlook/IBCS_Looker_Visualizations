@@ -1,0 +1,26 @@
+{
+  "label": "IBCS Visualizations Suite",
+  "category_label": "Plug-ins",
+  "branding": {
+    "image_uri": "https://raw.githubusercontent.com/gavinwlook/IBCS_Looker_Visualizations/main/assets/ibcs_icon.png",
+    "tagline": "Four IBCS-compliant Looker custom visualizations (Time-Series Variance, Structural Variance Bar & Small Multiples, Waterfall / Bridge, and Financial Variance Table) built with pure SVG and zero external runtime dependencies."
+  },
+  "constants": {
+    "VIS_TIMESERIES_LABEL": {
+      "label": "Time-Series Variance Label",
+      "description": "Display name shown in the Looker visualization picker for the IBCS Time-Series Variance chart."
+    },
+    "VIS_VARIANCE_BAR_LABEL": {
+      "label": "Structural Variance Bar Label",
+      "description": "Display name shown in the Looker visualization picker for the IBCS Structural Variance Bar & Small Multiples chart."
+    },
+    "VIS_WATERFALL_LABEL": {
+      "label": "Waterfall / Bridge Label",
+      "description": "Display name shown in the Looker visualization picker for the IBCS Waterfall / Bridge chart."
+    },
+    "VIS_TABLE_LABEL": {
+      "label": "Variance Table Label",
+      "description": "Display name shown in the Looker visualization picker for the IBCS Financial Variance Table."
+    }
+  }
+}
