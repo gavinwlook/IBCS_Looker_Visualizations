@@ -1,11 +1,12 @@
 /**
- * Builds each IBCS visualization entrypoint into a self-contained classic IIFE
+ * Standalone Vite config template for migrating this repository to external Git.
+ *
+ * Builds each visualization entrypoint into a self-contained classic IIFE
  * script under `viz/ibcs_*.js` compatible with Looker `manifest.lkml`.
  *
- * Usage:
- *   npm run build
- *   # or build a single chart:
- *   VIZ_ENTRY=timeseries npx vite build
+ * Usage after migrating out of Standalone:
+ *   VIZ_ENTRY=timeseries pnpm vite build
+ *   (or run `pnpm build` with `scripts/build_vite.mjs`)
  */
 import {defineConfig} from 'vite';
 
@@ -18,13 +19,25 @@ const ENTRIES: Readonly<Record<string, {entry: string; outName: string}>> = {
     entry: 'packages/viz-variance-bar/main.ts',
     outName: 'ibcs_variance_bar.js',
   },
+  pin: {
+    entry: 'packages/viz-pin/main.ts',
+    outName: 'ibcs_pin_chart.js',
+  },
   waterfall: {
     entry: 'packages/viz-waterfall/main.ts',
     outName: 'ibcs_waterfall.js',
   },
+  line: {
+    entry: 'packages/viz-line/main.ts',
+    outName: 'ibcs_line.js',
+  },
   table: {
     entry: 'packages/viz-table/main.ts',
     outName: 'ibcs_table.js',
+  },
+  tree: {
+    entry: 'packages/viz-tree/main.ts',
+    outName: 'ibcs_tree.js',
   },
 };
 

@@ -156,4 +156,36 @@ window.IBCS_MOCK_FIXTURES = {
       'finance.net_revenue_pl': {value: r.pl},
     })),
   },
+
+  // Zero-dimension KPI Formula fixture (DuPont ROA decomposition)
+  dupontRoa: {
+    queryResponse: {
+      fields: {
+        dimension_like: [],
+        measure_like: [
+          {name: 'kpi.roa', label: 'Return on Assets (ROA)', label_short: 'ROA', value_format_name: 'percent_1'},
+          {name: 'kpi.profit_margin', label: 'Profit Margin', label_short: 'Profit Margin', value_format_name: 'percent_1'},
+          {name: 'kpi.asset_turnover', label: 'Asset Turnover', label_short: 'Asset Turnover'},
+          {name: 'kpi.net_income', label: 'Net Income', label_short: 'Net Income', value_format_name: 'eur_meur_auto'},
+          {name: 'kpi.revenue', label: 'Net Revenue', label_short: 'Net Revenue', value_format_name: 'eur_meur_auto'},
+          {name: 'kpi.total_assets', label: 'Total Assets', label_short: 'Total Assets', value_format_name: 'eur_meur_auto'},
+        ],
+      },
+      pivots: [
+        {key: 'AC', data: {'kpi.version': 'AC'}},
+        {key: 'PY', data: {'kpi.version': 'PY'}},
+        {key: 'PL', data: {'kpi.version': 'PL'}},
+      ],
+    },
+    data: [
+      {
+        'kpi.roa': {'AC': {value: 0.124}, 'PY': {value: 0.112}, 'PL': {value: 0.118}},
+        'kpi.profit_margin': {'AC': {value: 0.155}, 'PY': {value: 0.144}, 'PL': {value: 0.150}},
+        'kpi.asset_turnover': {'AC': {value: 0.80}, 'PY': {value: 0.78}, 'PL': {value: 0.79}},
+        'kpi.net_income': {'AC': {value: 205e6}, 'PY': {value: 185e6}, 'PL': {value: 196e6}},
+        'kpi.revenue': {'AC': {value: 1320e6}, 'PY': {value: 1286e6}, 'PL': {value: 1308e6}},
+        'kpi.total_assets': {'AC': {value: 1650e6}, 'PY': {value: 1648e6}, 'PL': {value: 1655e6}},
+      },
+    ],
+  },
 };

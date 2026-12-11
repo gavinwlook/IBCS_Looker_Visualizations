@@ -98,26 +98,44 @@
           <option value="account_waterfall">P&amp;L Waterfall (Gross→Net)</option>
         </select>
       </label>
+      <label>Tree Mode:
+        <select id="ctrl-tree">
+          <option value="dimension_hierarchy" selected>Dimension Breakdown (Region → Product)</option>
+          <option value="kpi_formula">DuPont ROA KPI Formula Tree</option>
+        </select>
+      </label>
     </div>
     <div id="drill-log">Click any bar/row to verify Looker drill menu dispatch</div>
   </div>
 
   <div class="grid">
     <div class="tile">
-      <div class="tile-meta"><span>viz/ibcs_timeseries.js</span><span>Shape B (Pivoted AC / rFC / PY / PL)</span></div>
+      <div class="tile-meta"><span>viz/ibcs_timeseries.js</span><span>1. Column Chart — Shape B (Pivoted AC / rFC / PY / PL)</span></div>
       <div id="host-timeseries" class="tile-host"></div>
     </div>
     <div class="tile">
-      <div class="tile-meta"><span>viz/ibcs_waterfall.js</span><span>Variance Bridge &amp; P&amp;L Contribution</span></div>
+      <div class="tile-meta"><span>viz/ibcs_line.js</span><span>5. Line Chart — Continuous Trend with Explicit Markers</span></div>
+      <div id="host-line" class="tile-host"></div>
+    </div>
+    <div class="tile">
+      <div class="tile-meta"><span>viz/ibcs_pin_chart.js</span><span>3. Pin / Lollipop Chart — Relative Variance (Δ%)</span></div>
+      <div id="host-pin" class="tile-host"></div>
+    </div>
+    <div class="tile">
+      <div class="tile-meta"><span>viz/ibcs_waterfall.js</span><span>4. Waterfall / Bridge — Variance Bridge &amp; P&amp;L</span></div>
       <div id="host-waterfall" class="tile-host"></div>
     </div>
     <div class="tile tile-wide">
-      <div class="tile-meta"><span>viz/ibcs_variance_bar.js</span><span>Shared-Scale Small Multiples (Product Group × Region)</span></div>
+      <div class="tile-meta"><span>viz/ibcs_variance_bar.js</span><span>2. Bar Chart — Shared-Scale Small Multiples (Product Group × Region)</span></div>
       <div id="host-bar" class="tile-host"></div>
     </div>
     <div class="tile tile-wide">
-      <div class="tile-meta"><span>viz/ibcs_table.js</span><span>Hierarchical P&amp;L Variance Table (Inline Bars &amp; Pins)</span></div>
+      <div class="tile-meta"><span>viz/ibcs_table.js</span><span>6. Table-Chart Hybrid (Matrix) — Inline Bars &amp; Pins</span></div>
       <div id="host-table" class="tile-host"></div>
+    </div>
+    <div class="tile tile-wide">
+      <div class="tile-meta"><span>viz/ibcs_tree.js</span><span>7. Decomposition Tree — Dimension Hierarchy &amp; DuPont KPI Formula</span></div>
+      <div id="host-tree" class="tile-host"></div>
     </div>
   </div>
 
@@ -164,8 +182,11 @@
   <script src="mock_data.js"></script>
   <script src="../viz/ibcs_timeseries.js"></script>
   <script src="../viz/ibcs_variance_bar.js"></script>
+  <script src="../viz/ibcs_pin_chart.js"></script>
   <script src="../viz/ibcs_waterfall.js"></script>
+  <script src="../viz/ibcs_line.js"></script>
   <script src="../viz/ibcs_table.js"></script>
+  <script src="../viz/ibcs_tree.js"></script>
 
   <script>
     const created = new Set();
@@ -174,6 +195,7 @@
       const pol = document.getElementById('ctrl-pol').value;
       const pal = document.getElementById('ctrl-pal').value;
       const wfMode = document.getElementById('ctrl-wf').value;
+      const treeMode = document.getElementById('ctrl-tree').value;
 
       const shared = {
         comparison_scenario: cmp,
@@ -188,6 +210,18 @@
           el: document.getElementById('host-timeseries'),
           fixture: window.IBCS_MOCK_FIXTURES.timeseriesPivoted,
           config: {...shared},
+        },
+        {
+          id: 'ibcs_line',
+          el: document.getElementById('host-line'),
+          fixture: window.IBCS_MOCK_FIXTURES.timeseriesPivoted,
+          config: {...shared, show_variance_shading: true},
+        },
+        {
+          id: 'ibcs_pin_chart',
+          el: document.getElementById('host-pin'),
+          fixture: window.IBCS_MOCK_FIXTURES.flatMeasures,
+          config: {...shared, orientation: 'horizontal'},
         },
         {
           id: 'ibcs_waterfall',
@@ -213,12 +247,24 @@
           fixture: window.IBCS_MOCK_FIXTURES.smallMultiplesPivoted,
           config: {...shared, enable_hierarchy: true, total_row_position: 'top'},
         },
+        {
+          id: 'ibcs_tree',
+          el: document.getElementById('host-tree'),
+          fixture: treeMode === 'kpi_formula'
+            ? window.IBCS_MOCK_FIXTURES.dupontRoa
+            : window.IBCS_MOCK_FIXTURES.smallMultiplesPivoted,
+          config: {
+            ...shared,
+            tree_mode: treeMode,
+            orientation: treeMode === 'kpi_formula' ? 'vertical' : 'horizontal',
+          },
+        },
       ];
 
       for (const r of runs) {
         const plugin = registeredPlugins[r.id];
         if (!plugin) {
-          r.el.textContent = `Plugin ${r.id} not loaded (run `npm run build` first).`;
+          r.el.textContent = `Plugin ${r.id} not loaded (run build_all.sh first).`;
           continue;
         }
         if (!created.has(r.id)) {
@@ -236,7 +282,7 @@
       }
     }
 
-    ['ctrl-cmp', 'ctrl-pol', 'ctrl-pal', 'ctrl-wf'].forEach((id) => {
+    ['ctrl-cmp', 'ctrl-pol', 'ctrl-pal', 'ctrl-wf', 'ctrl-tree'].forEach((id) => {
       document.getElementById(id).addEventListener('change', renderAll);
     });
     renderAll();
