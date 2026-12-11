@@ -18,6 +18,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -92,7 +93,7 @@ export function renderTimeSeries(ctx: IbcsRenderContext): void {
       'Metric';
     const defaultTitle = [
       measureLabel,
-      unit.headerUnitLabel,
+      formatTitleUnit(measureLabel, unit),
       hasComparison ? `· ${acLabel}${dataset.hasForecast ? `+${fcLabel}` : ''} vs ${cmpLabel}` : '',
     ]
       .filter((s) => s.length > 0)
@@ -669,42 +670,84 @@ function drawTimeSeriesLines(
   cmpCode: 'PL' | 'PY',
   forecastStartIndex: number | null,
 ): void {
-  const buildPath = (
-    coords: readonly {readonly x: number; readonly y: number}[],
-  ): string => {
-    return coords
-      .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-      .join(' ');
+  type Coord = {readonly x: number; readonly y: number};
+  const buildRunsPath = (runs: readonly (readonly Coord[])[]): string => {
+    const parts: string[] = [];
+    for (const run of runs) {
+      if (run.length < 2) {
+        continue;
+      }
+      parts.push(
+        run
+          .map(
+            (c, idx) =>
+              `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`,
+          )
+          .join(' '),
+      );
+    }
+    return parts.join(' ');
   };
 
-  const refCoords: {readonly x: number; readonly y: number}[] = [];
-  const acCoords: {readonly x: number; readonly y: number}[] = [];
-  const fcCoords: {readonly x: number; readonly y: number}[] = [];
+  const refRuns: Coord[][] = [];
+  const acRuns: Coord[][] = [];
+  const fcRuns: Coord[][] = [];
+  let curRef: Coord[] = [];
+  let curAc: Coord[] = [];
+  let curFc: Coord[] = [];
+  let lastAcCoord: Coord | null = null;
+  let lastAcIdx = -1;
+
+  const flush = (target: Coord[][], buf: Coord[]): Coord[] => {
+    if (buf.length > 0) {
+      target.push(buf);
+    }
+    return [];
+  };
 
   for (let i = 0; i < points.length; i++) {
     const pt = points[i];
     const cx = (xBand(`${pt.index}:${pt.category}`) ?? 0) + bandwidth / 2;
     if (pt.comparisonValue != null) {
-      refCoords.push({x: cx, y: yPrim(pt.comparisonValue)});
+      curRef.push({x: cx, y: yPrim(pt.comparisonValue)});
+    } else {
+      curRef = flush(refRuns, curRef);
     }
     if (pt.primaryValue != null) {
       const coord = {x: cx, y: yPrim(pt.primaryValue)};
       if (pt.primaryScenario === 'AC') {
-        acCoords.push(coord);
+        curFc = flush(fcRuns, curFc);
+        curAc.push(coord);
+        lastAcCoord = coord;
+        lastAcIdx = i;
       } else {
-        // Connect last AC point into first FC point smoothly.
-        if (fcCoords.length === 0 && forecastStartIndex === i && acCoords.length > 0) {
-          fcCoords.push(acCoords[acCoords.length - 1]);
+        curAc = flush(acRuns, curAc);
+        // Connect last AC point into first FC point smoothly when adjacent.
+        if (
+          fcRuns.length === 0 &&
+          curFc.length === 0 &&
+          forecastStartIndex === i &&
+          lastAcCoord != null &&
+          lastAcIdx === i - 1
+        ) {
+          curFc.push(lastAcCoord);
         }
-        fcCoords.push(coord);
+        curFc.push(coord);
       }
+    } else {
+      curAc = flush(acRuns, curAc);
+      curFc = flush(fcRuns, curFc);
     }
   }
+  flush(refRuns, curRef);
+  flush(acRuns, curAc);
+  flush(fcRuns, curFc);
 
-  if (refCoords.length >= 2) {
+  const refPath = buildRunsPath(refRuns);
+  if (refPath.length > 0) {
     svg.appendChild(
       svgEl('path', {
-        'd': buildPath(refCoords),
+        'd': refPath,
         'fill': 'none',
         'stroke': cmpCode === 'PL' ? palette.planStroke : palette.priorYearFill,
         'stroke-width': 1.5,
@@ -712,20 +755,22 @@ function drawTimeSeriesLines(
       }),
     );
   }
-  if (acCoords.length >= 2) {
+  const acPath = buildRunsPath(acRuns);
+  if (acPath.length > 0) {
     svg.appendChild(
       svgEl('path', {
-        'd': buildPath(acCoords),
+        'd': acPath,
         'fill': 'none',
         'stroke': palette.actualFill,
         'stroke-width': 2.5,
       }),
     );
   }
-  if (fcCoords.length >= 2) {
+  const fcPath = buildRunsPath(fcRuns);
+  if (fcPath.length > 0) {
     svg.appendChild(
       svgEl('path', {
-        'd': buildPath(fcCoords),
+        'd': fcPath,
         'fill': 'none',
         'stroke': palette.forecastStroke,
         'stroke-width': 2.2,
@@ -742,9 +787,9 @@ function buildAutoSummaryMessage(
 ): string {
   let sumPrimary = 0;
   let primaryCount = 0;
-  let sumComp = 0;
-  let compCount = 0;
-  let hasComp = false;
+  let matchedPrimary = 0;
+  let matchedComp = 0;
+  let matchedCount = 0;
   let favorableCount = 0;
   let comparedCount = 0;
 
@@ -753,10 +798,10 @@ function buildAutoSummaryMessage(
       sumPrimary += pt.primaryValue;
       primaryCount += 1;
     }
-    if (pt.comparisonValue != null) {
-      sumComp += pt.comparisonValue;
-      compCount += 1;
-      hasComp = true;
+    if (pt.primaryValue != null && pt.comparisonValue != null) {
+      matchedPrimary += pt.primaryValue;
+      matchedComp += pt.comparisonValue;
+      matchedCount += 1;
     }
     if (pt.variance.isFavorable != null) {
       comparedCount += 1;
@@ -768,17 +813,22 @@ function buildAutoSummaryMessage(
 
   const aggPrimary =
     unit.isPercentMetric && primaryCount > 0 ? sumPrimary / primaryCount : sumPrimary;
-  const aggComp =
-    unit.isPercentMetric && compCount > 0 ? sumComp / compCount : sumComp;
   const aggLabel = unit.isPercentMetric ? 'Avg' : 'Total';
   const totalText = formatValueWithUnit(aggPrimary, unit);
 
-  if (!hasComp || comparedCount === 0) {
+  if (matchedCount === 0 || comparedCount === 0) {
     return `${aggLabel}: ${totalText} across ${dataset.points.length} periods`;
   }
 
-  const delta = aggPrimary - aggComp;
-  const pct = Math.abs(aggComp) > 1e-9 ? (delta / Math.abs(aggComp)) * 100 : null;
+  const aggMatchedPrim = unit.isPercentMetric
+    ? matchedPrimary / matchedCount
+    : matchedPrimary;
+  const aggMatchedComp = unit.isPercentMetric
+    ? matchedComp / matchedCount
+    : matchedComp;
+  const delta = aggMatchedPrim - aggMatchedComp;
+  const pct =
+    Math.abs(aggMatchedComp) > 1e-9 ? (delta / Math.abs(aggMatchedComp)) * 100 : null;
   const cmpLabel = getScenarioLabel(dataset.mapping, dataset.mapping.comparisonRole);
   const dirWord =
     polarity === 'higher_is_good'

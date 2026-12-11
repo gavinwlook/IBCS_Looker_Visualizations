@@ -80,4 +80,88 @@ describe('ibcs_table visualization', () => {
     expect(container.querySelectorAll('tbody svg').length).toBeGreaterThan(0);
     expect(printHeightReported).toBeGreaterThan(0);
   });
+
+  it('averages percent metrics in grand total and parent subtotal rows', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [
+          {name: 'fin.region', label: 'Region'},
+          {name: 'fin.product', label: 'Product'},
+        ],
+        measure_like: [
+          {name: 'fin.gm', label: 'Gross Margin %', value_format_name: 'percent_1'},
+        ],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {
+        'fin.region': {value: 'Europe'},
+        'fin.product': {value: 'Alpha'},
+        'fin.gm': {'AC': {value: 0.62}, 'PY': {value: 0.60}},
+      },
+      {
+        'fin.region': {value: 'Europe'},
+        'fin.product': {value: 'Beta'},
+        'fin.gm': {'AC': {value: 0.66}, 'PY': {value: 0.64}},
+      },
+    ];
+
+    ibcsTablePlugin.create(container, {});
+    ibcsTablePlugin.updateAsync(
+      data,
+      container,
+      {'comparison_scenario': 'PY', 'total_row_position': 'top'},
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const rows = container.querySelectorAll('tbody tr');
+    expect(rows[0].textContent).toContain('Average');
+    expect(rows[0].textContent).toContain('64.0%');
+    expect(rows[1].textContent).toContain('Europe');
+    expect(rows[1].textContent).toContain('64.0%');
+    expect(container.textContent).not.toContain('128.0%');
+    expect(container.textContent).not.toContain('% in %');
+  });
+
+  it('respects lower_is_good polarity when sorting by best variance first', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.dept', label: 'Department'}],
+        measure_like: [{name: 'fin.cost', label: 'OpEx'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {'fin.dept': {value: 'Overrun'}, 'fin.cost': {'AC': {value: 150}, 'PY': {value: 100}}},
+      {'fin.dept': {value: 'Saving'}, 'fin.cost': {'AC': {value: 80}, 'PY': {value: 100}}},
+    ];
+
+    ibcsTablePlugin.create(container, {});
+    ibcsTablePlugin.updateAsync(
+      data,
+      container,
+      {
+        'comparison_scenario': 'PY',
+        'metric_polarity': 'lower_is_good',
+        'sort_by': 'variance_desc',
+        'total_row_position': 'hidden',
+      },
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const rows = container.querySelectorAll('tbody tr');
+    expect(rows[0].textContent).toContain('Saving');
+    expect(rows[1].textContent).toContain('Overrun');
+  });
 });

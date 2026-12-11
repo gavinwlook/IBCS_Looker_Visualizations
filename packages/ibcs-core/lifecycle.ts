@@ -256,17 +256,23 @@ export function createIbcsPlugin(
       const {dimensions, measures} = extractQueryFields(queryResponse);
       if (dimensions.length < minDimensions || measures.length < minMeasures) {
         st.lastRenderArgs = undefined;
+        const reqText =
+          minDimensions > 0
+            ? `${minDimensions} dimension(s) and ${minMeasures} numeric measure(s)`
+            : `${minMeasures} numeric measure(s)`;
+        const shortReq =
+          minDimensions > 0
+            ? `${minDimensions} dimension and ${minMeasures} measure`
+            : `${minMeasures} measure`;
         if (typeof this.addError === 'function') {
           this.addError({
             group: 'query_shape',
             title: 'Incompatible Query Shape',
-            message: `This IBCS visualization requires at least ${minDimensions} dimension(s) and ${minMeasures} numeric measure(s).`,
+            message: `This IBCS visualization requires at least ${reqText}.`,
           });
         }
         wrap.replaceChildren(
-          createEmptyStateElement(
-            `Select at least ${minDimensions} dimension and ${minMeasures} measure.`,
-          ),
+          createEmptyStateElement(`Select at least ${shortReq}.`),
         );
         done();
         return;
@@ -293,7 +299,21 @@ export function createIbcsPlugin(
       }
 
       st.lastRenderArgs = {data, queryResponse, config, details};
-      renderIntoWrap(this, wrap, data, queryResponse, config, details);
+      try {
+        renderIntoWrap(this, wrap, data, queryResponse, config, details);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (typeof this.addError === 'function') {
+          this.addError({
+            group: 'render_error',
+            title: 'Visualization Render Error',
+            message,
+          });
+        }
+        wrap.replaceChildren(createEmptyStateElement('Unable to render chart'));
+        done();
+        return;
+      }
 
       // Signal PDF/image renderer reliably (even if RAF is throttled off-screen).
       if (details?.print === true) {

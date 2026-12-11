@@ -6,6 +6,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   resolveUnitScale,
 } from './formatting';
@@ -63,5 +64,21 @@ describe('ibcs-core formatting', () => {
     expect(formatSignedDelta(-40_000, unit)).toBe('0');
     expect(formatSignedPercent(-0.004, 1)).toBe('0.0%');
     expect(formatValueWithUnit(1_360_000_000, unit)).toBe('1,360 mEUR');
+  });
+
+  it('suppresses duplicate "in %" in chart titles while preserving custom labels', () => {
+    const autoPct = resolveUnitScale({
+      values: [0.42],
+      measureField: {name: 'fin.gm', label: 'Gross Margin %', value_format_name: 'percent_1'},
+    });
+    expect(formatTitleUnit('Gross Margin %', autoPct)).toBe('');
+    expect(formatTitleUnit('Gross Margin', autoPct)).toBe('in %');
+
+    const customPct = resolveUnitScale({
+      values: [0.42],
+      measureField: {name: 'fin.gm', label: 'Gross Margin %', value_format_name: 'percent_1'},
+      customUnitLabel: '(% of Net Sales)',
+    });
+    expect(formatTitleUnit('Gross Margin %', customPct)).toBe('(% of Net Sales)');
   });
 });

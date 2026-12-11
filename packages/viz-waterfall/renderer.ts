@@ -20,6 +20,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -113,10 +114,12 @@ export function renderWaterfall(ctx: IbcsRenderContext): void {
         : rawShort) ||
       rawFull ||
       'Financial Bridge';
+    const unitPart = formatTitleUnit(measureLabel, unit);
+    const titleHead = [measureLabel, unitPart].filter((s) => s.length > 0).join(' ');
     const defaultTitle =
       effectiveMode === 'variance_bridge'
-        ? `${measureLabel} ${unit.headerUnitLabel} · ${getScenarioLabel(dataset.mapping, dataset.mapping.comparisonRole)} → ${getScenarioLabel(dataset.mapping, 'AC')} Bridge`.trim()
-        : `${measureLabel} ${unit.headerUnitLabel} · P&L Contribution Bridge`.trim();
+        ? `${titleHead} · ${getScenarioLabel(dataset.mapping, dataset.mapping.comparisonRole)} → ${getScenarioLabel(dataset.mapping, 'AC')} Bridge`.trim()
+        : `${titleHead} · P&L Contribution Bridge`.trim();
 
     const headerEl = createIbcsHeaderElement({
       orgLine: getConfigString(config, 'header_org', ''),
@@ -214,10 +217,11 @@ function buildStepsForMode(
       if (pt.comparisonValue != null) {
         startTotal += pt.comparisonValue;
       }
-      if (pt.variance.deltaAbs != null) {
+      if (pt.primaryValue != null || pt.comparisonValue != null) {
+        const contribution = (pt.primaryValue ?? 0) - (pt.comparisonValue ?? 0);
         byCategory.set(
           pt.category,
-          (byCategory.get(pt.category) ?? 0) + pt.variance.deltaAbs,
+          (byCategory.get(pt.category) ?? 0) + contribution,
         );
         if (!pointByStepLabel.has(pt.category)) {
           pointByStepLabel.set(pt.category, pt);
@@ -230,11 +234,12 @@ function buildStepsForMode(
       contributions.push({label, delta});
     }
 
+    const endLabel = dataset.hasForecast ? `${acLabel}/${fcLabel}` : acLabel;
     const steps = buildVarianceBridge({
       startLabel: cmpLabel,
       startValue: startTotal,
       startScenario: cmpCode,
-      endLabel: dataset.hasForecast ? `${acLabel}/${fcLabel}` : acLabel,
+      endLabel,
       endScenario: dataset.hasForecast ? 'FC' : 'AC',
       contributions,
       polarity,
@@ -244,13 +249,13 @@ function buildStepsForMode(
     const numericValues = steps.flatMap((s) => [s.startY, s.endY, s.value]);
     const legendItems: IbcsLegendItem[] = [
       {scenario: cmpCode, label: cmpLabel},
-      {scenario: dataset.hasForecast ? 'FC' : 'AC', label: acLabel},
+      {scenario: dataset.hasForecast ? 'FC' : 'AC', label: endLabel},
     ];
     return {
       steps,
       pointByStepLabel,
       numericValues,
-      summaryLine: `${cmpLabel} → ${acLabel}`,
+      summaryLine: `${cmpLabel} → ${endLabel}`,
       legendItems,
     };
   }
@@ -458,12 +463,13 @@ function renderHorizontalWaterfall(params: RenderWaterfallSvgParams): void {
     }
 
     // Value label.
-    const isNegativeDelta = step.kind === 'delta' && step.value < 0;
+    const isNegativeBar =
+      step.kind === 'delta' ? step.value < 0 : step.endY < 0;
     const labelText =
       step.kind === 'delta'
         ? formatSignedDelta(step.value, unit)
         : formatScaledValue(step.value, unit);
-    const valY = isNegativeDelta ? topY + barH + 12 : topY - 5;
+    const valY = isNegativeBar ? topY + barH + 12 : topY - 5;
     g.appendChild(
       svgEl(
         'text',
@@ -551,7 +557,7 @@ function renderVerticalWaterfall(params: RenderWaterfallSvgParams): void {
 
   const xScale = scaleLinear()
     .domain([minV < 0 ? minV * 1.15 : 0, maxV * 1.16])
-    .range([labelW + (minV < 0 ? 36 : 4), labelW + plotW]);
+    .range([labelW + (minV < 0 ? 46 : 4), labelW + plotW]);
   const zeroX = xScale(0);
 
   svg.appendChild(
@@ -643,13 +649,14 @@ function renderVerticalWaterfall(params: RenderWaterfallSvgParams): void {
       step.kind === 'delta'
         ? formatSignedDelta(step.value, unit)
         : formatScaledValue(step.value, unit);
+    const placeLeft = step.kind !== 'delta' && step.endY < 0;
     g.appendChild(
       svgEl(
         'text',
         {
-          'x': leftX + barW + 5,
+          'x': placeLeft ? leftX - 5 : leftX + barW + 5,
           'y': cy + 4,
-          'text-anchor': 'start',
+          'text-anchor': placeLeft ? 'end' : 'start',
           'fill': step.kind === 'delta' ? stepColor : palette.textPrimary,
           'font-size': IBCS_TYPOGRAPHY.labelSize,
           'font-weight': step.kind === 'delta' ? 600 : 700,
@@ -731,7 +738,12 @@ function parseTerms(raw: string): readonly string[] {
 }
 
 function matchesAnyTerm(labelLower: string, terms: readonly string[]): boolean {
-  return terms.some((t) => labelLower.includes(t));
+  return terms.some((t) => {
+    const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:e?s)?(?:$|[^a-z0-9])`).test(
+      labelLower,
+    );
+  });
 }
 
 function formatBridgeSummary(

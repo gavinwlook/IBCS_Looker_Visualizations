@@ -17,6 +17,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -152,11 +153,7 @@ export function renderIbcsTree(ctx: IbcsRenderContext): void {
       }
     }
     const rootUnit = mode === 'kpi_formula' ? root.unit : unit;
-    // Skip the unit when the label already states it ("Margin % in %").
-    const unitPart =
-      rootUnit.isPercentMetric && root.label.includes('%')
-        ? ''
-        : rootUnit.headerUnitLabel;
+    const unitPart = formatTitleUnit(root.label, rootUnit);
     const defaultTitle = [
       root.label,
       unitPart,

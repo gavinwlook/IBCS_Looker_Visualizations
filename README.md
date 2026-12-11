@@ -49,7 +49,7 @@ Pre-compiled production bundles are included in `viz/`, along with a root `manif
 ### Option 3: Add to an Existing LookML Project *(Self-Contained / Air-Gapped)*
 
 1. Download the seven compiled JS files from `viz/` (`ibcs_timeseries.js`, `ibcs_variance_bar.js`, `ibcs_pin_chart.js`, `ibcs_waterfall.js`, `ibcs_line.js`, `ibcs_table.js`, `ibcs_tree.js`) and upload them into a `viz/` folder in your LookML project.
-2. Append the seven `visualization:` blocks from [`manifest.lkml`](manifest.lkml) into your project's `manifest.lkml` (preserving any existing `project_name:`, `application:`, or `constant:` blocks).
+2. Append the seven `constant:` and `visualization:` blocks from [`manifest.lkml`](manifest.lkml) into your project's `manifest.lkml` (preserving any existing `project_name:`, `application:`, or `constant:` blocks), or replace the `@{VIS_..._LABEL}` placeholders with plain label strings such as `"IBCS Time-Series Variance"`.
 3. **Commit Changes & Push → Deploy to Production**. *(Looker requires `manifest.lkml` and local visualization files to be deployed to Production before they appear in the visualization picker.)*
 
 ### Option 4: Hosted HTTPS URLs *(Optional — GitHub Pages / GCS / CDN)*

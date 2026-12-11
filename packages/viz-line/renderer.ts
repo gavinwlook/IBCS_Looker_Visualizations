@@ -21,6 +21,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -109,7 +110,7 @@ export function renderIbcsLine(ctx: IbcsRenderContext): void {
       'Metric';
     const defaultTitle = [
       measureLabel,
-      unit.headerUnitLabel,
+      formatTitleUnit(measureLabel, unit),
       hasComparison
         ? `· ${acLabel}${dataset.hasForecast ? `+${fcLabel}` : ''} vs ${cmpLabel}`
         : '',
@@ -1098,9 +1099,19 @@ function createLineCardHeader(
       break;
     }
   }
+  const delta =
+    latestPrim != null && latestCmp != null ? latestPrim - latestCmp : null;
   const deltaPct =
-    latestPrim != null && latestCmp != null && Math.abs(latestCmp) > 1e-9
-      ? ((latestPrim - latestCmp) / Math.abs(latestCmp)) * 100
+    delta != null && latestCmp != null && Math.abs(latestCmp) > 1e-9
+      ? (delta / Math.abs(latestCmp)) * 100
+      : null;
+  const cmpPart =
+    delta != null
+      ? unit.isPercentMetric
+        ? `${formatSignedDelta(delta, unit)} vs ${cmpLabel}`
+        : deltaPct != null
+          ? `${formatSignedPercent(deltaPct)} vs ${cmpLabel}`
+          : null
       : null;
 
   const bar = htmlEl('div', {
@@ -1117,8 +1128,8 @@ function createLineCardHeader(
       style: `font-size:11px;color:${palette.textMuted};font-variant-numeric:tabular-nums;`,
       text:
         latestPrim != null
-          ? deltaPct != null
-            ? `${formatScaledValue(latestPrim, unit)} (${formatSignedPercent(deltaPct)} vs ${cmpLabel})`
+          ? cmpPart != null
+            ? `${formatScaledValue(latestPrim, unit)} (${cmpPart})`
             : formatScaledValue(latestPrim, unit)
           : '',
     }),

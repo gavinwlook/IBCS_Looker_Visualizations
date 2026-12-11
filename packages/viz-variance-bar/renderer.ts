@@ -20,10 +20,12 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
   getConfigString,
+  getMetricPolarity,
   getScenarioLabel,
   getUnitScaleMode,
   handleIbcsPointClick,
@@ -42,6 +44,7 @@ import {
   type IbcsLegendItem,
   type IbcsPalette,
   type IbcsRenderContext,
+  type MetricPolarity,
   type TooltipRow,
   type UnitScaleContext,
 } from '../ibcs-core/index';
@@ -53,6 +56,7 @@ export function renderVarianceBar(ctx: IbcsRenderContext): void {
   const {container, dataset, config, width, height, isPrint, isCrossfilterEnabled} =
     ctx;
   const palette = resolveIbcsPaletteFromConfig(config);
+  const polarity = getMetricPolarity(config);
   const showHeader = getConfigBoolean(config, 'show_ibcs_header', true);
   const showAbsCol = getConfigBoolean(config, 'show_abs_variance', true);
   const showPctCol = getConfigBoolean(config, 'show_pct_variance', true);
@@ -100,7 +104,7 @@ export function renderVarianceBar(ctx: IbcsRenderContext): void {
       dataset.dimensions[0]?.label_short || dataset.dimensions[0]?.label || '';
     const defaultTitle = [
       measureLabel,
-      unit.headerUnitLabel,
+      formatTitleUnit(measureLabel, unit),
       dimLabel.length > 0 ? `by ${dimLabel}` : '',
       useSmallMultiples ? `(Shared Scale Small Multiples)` : '',
     ]
@@ -144,7 +148,12 @@ export function renderVarianceBar(ctx: IbcsRenderContext): void {
   const availableH = Math.max(160, height - headerHeight - 16);
 
   if (useSmallMultiples) {
-    const groups = sortGroups(dataset.groups, dataset.points, sortMode);
+    const groups = sortGroups(
+      dataset.groups,
+      dataset.points,
+      sortMode,
+      unit.isPercentMetric,
+    );
     const cols =
       groups.length >= 3 && availableW >= 620
         ? 3
@@ -161,6 +170,7 @@ export function renderVarianceBar(ctx: IbcsRenderContext): void {
       const grpPoints = sortPoints(
         dataset.points.filter((p) => p.group === grp),
         sortMode,
+        polarity,
       );
       const panelCard = htmlEl('div', {
         style: `border:1px solid ${palette.borderLight};border-radius:3px;padding:6px;background:${palette.surfaceBg};min-width:0;`,
@@ -191,7 +201,7 @@ export function renderVarianceBar(ctx: IbcsRenderContext): void {
     const totalGridH = body.scrollHeight + headerHeight + 20;
     ctx.reportPrintHeight(totalGridH);
   } else {
-    const sorted = sortPoints(dataset.points, sortMode);
+    const sorted = sortPoints(dataset.points, sortMode, polarity);
     const minRowH = 26;
     const targetH = Math.max(availableH, sorted.length * minRowH + 28);
     renderBarPanelSvg({
@@ -657,6 +667,7 @@ function renderBarPanelSvg(params: BarPanelRenderParams): void {
 function sortPoints(
   points: readonly IbcsDataPoint[],
   sortMode: string,
+  polarity: MetricPolarity,
 ): readonly IbcsDataPoint[] {
   if (sortMode === 'query_order') {
     return points;
@@ -664,8 +675,14 @@ function sortPoints(
   const copy = [...points];
   copy.sort((a, b) => {
     switch (sortMode) {
-      case 'variance_desc':
-        return (b.variance.deltaAbs ?? -Infinity) - (a.variance.deltaAbs ?? -Infinity);
+      case 'variance_desc': {
+        const av = a.variance.deltaAbs;
+        const bv = b.variance.deltaAbs;
+        if (av == null || bv == null) {
+          return av == null ? (bv == null ? 0 : 1) : -1;
+        }
+        return polarity === 'lower_is_good' ? av - bv : bv - av;
+      }
       case 'variance_abs_desc':
         return (
           Math.abs(b.variance.deltaAbs ?? 0) - Math.abs(a.variance.deltaAbs ?? 0)
@@ -685,19 +702,30 @@ function buildGroupPanelHeader(
   palette: IbcsPalette,
 ): HTMLDivElement {
   let sumPrim = 0;
+  let countPrim = 0;
   let sumCmp = 0;
-  let hasCmp = false;
+  let countCmp = 0;
   for (const p of points) {
     if (p.primaryValue != null) {
       sumPrim += p.primaryValue;
+      countPrim += 1;
     }
     if (p.comparisonValue != null) {
       sumCmp += p.comparisonValue;
-      hasCmp = true;
+      countCmp += 1;
     }
   }
-  const delta = sumPrim - sumCmp;
-  const pct = hasCmp && Math.abs(sumCmp) > 1e-9 ? (delta / Math.abs(sumCmp)) * 100 : null;
+  const aggPrim =
+    unit.isPercentMetric && countPrim > 0 ? sumPrim / countPrim : sumPrim;
+  const aggCmp =
+    unit.isPercentMetric && countCmp > 0 ? sumCmp / countCmp : sumCmp;
+  const hasCmp = countCmp > 0;
+  const delta = aggPrim - aggCmp;
+  const pct =
+    hasCmp && Math.abs(aggCmp) > 1e-9 ? (delta / Math.abs(aggCmp)) * 100 : null;
+  const cmpPart = unit.isPercentMetric
+    ? `${formatSignedDelta(delta, unit)} vs ${cmpLabel}`
+    : `${formatSignedPercent(pct)} vs ${cmpLabel}`;
 
   const bar = htmlEl('div', {
     style: `display:flex;justify-content:space-between;align-items:baseline;gap:6px;border-bottom:1px solid ${palette.borderLight};padding-bottom:3px;margin-bottom:4px;font-family:${IBCS_TYPOGRAPHY.fontFamily};`,
@@ -712,8 +740,8 @@ function buildGroupPanelHeader(
     htmlEl('span', {
       style: `font-size:11px;color:${palette.textMuted};font-variant-numeric:tabular-nums;`,
       text: hasCmp
-        ? `${formatScaledValue(sumPrim, unit)} (${formatSignedPercent(pct)} vs ${cmpLabel})`
-        : formatScaledValue(sumPrim, unit),
+        ? `${formatScaledValue(aggPrim, unit)} (${cmpPart})`
+        : formatScaledValue(aggPrim, unit),
     }),
   );
   return bar;
@@ -723,19 +751,28 @@ function sortGroups(
   groups: readonly string[],
   points: readonly IbcsDataPoint[],
   sortMode: string,
+  isPercentMetric: boolean,
 ): readonly string[] {
   if (sortMode === 'query_order') {
     return groups;
   }
-  const totals = new Map<string, number>();
+  const sums = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const p of points) {
     if (p.group != null && p.primaryValue != null) {
-      totals.set(p.group, (totals.get(p.group) ?? 0) + p.primaryValue);
+      sums.set(p.group, (sums.get(p.group) ?? 0) + p.primaryValue);
+      counts.set(p.group, (counts.get(p.group) ?? 0) + 1);
     }
   }
-  return [...groups].sort(
-    (a, b) => (totals.get(b) ?? -Infinity) - (totals.get(a) ?? -Infinity),
-  );
+  const score = (g: string): number => {
+    const s = sums.get(g);
+    if (s == null) {
+      return -Infinity;
+    }
+    const c = counts.get(g) ?? 1;
+    return isPercentMetric ? s / c : s;
+  };
+  return [...groups].sort((a, b) => score(b) - score(a));
 }
 
 function buildStructuralSummary(
@@ -744,31 +781,36 @@ function buildStructuralSummary(
 ): string {
   let sumPrim = 0;
   let primCount = 0;
-  let sumCmp = 0;
-  let cmpCount = 0;
-  let hasCmp = false;
+  let matchedPrim = 0;
+  let matchedCmp = 0;
+  let matchedCount = 0;
   for (const p of dataset.points) {
     if (p.primaryValue != null) {
       sumPrim += p.primaryValue;
       primCount += 1;
     }
-    if (p.comparisonValue != null) {
-      sumCmp += p.comparisonValue;
-      cmpCount += 1;
-      hasCmp = true;
+    if (p.primaryValue != null && p.comparisonValue != null) {
+      matchedPrim += p.primaryValue;
+      matchedCmp += p.comparisonValue;
+      matchedCount += 1;
     }
   }
   const aggPrim =
     unit.isPercentMetric && primCount > 0 ? sumPrim / primCount : sumPrim;
-  const aggCmp =
-    unit.isPercentMetric && cmpCount > 0 ? sumCmp / cmpCount : sumCmp;
   const aggLabel = unit.isPercentMetric ? 'Avg' : 'Total';
   const totalTxt = formatValueWithUnit(aggPrim, unit);
-  if (!hasCmp) {
+  if (matchedCount === 0) {
     return `${aggLabel} ${totalTxt} across ${dataset.points.length} categories`;
   }
-  const delta = aggPrim - aggCmp;
-  const pct = Math.abs(aggCmp) > 1e-9 ? (delta / Math.abs(aggCmp)) * 100 : null;
+  const aggMatchedPrim = unit.isPercentMetric
+    ? matchedPrim / matchedCount
+    : matchedPrim;
+  const aggMatchedCmp = unit.isPercentMetric
+    ? matchedCmp / matchedCount
+    : matchedCmp;
+  const delta = aggMatchedPrim - aggMatchedCmp;
+  const pct =
+    Math.abs(aggMatchedCmp) > 1e-9 ? (delta / Math.abs(aggMatchedCmp)) * 100 : null;
   const cmpLabel = getScenarioLabel(dataset.mapping, dataset.mapping.comparisonRole);
   if (unit.isPercentMetric) {
     return `${aggLabel} ${totalTxt} (${formatSignedDelta(delta, unit)} vs ${cmpLabel})`;

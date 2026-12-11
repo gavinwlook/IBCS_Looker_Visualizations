@@ -20,6 +20,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -102,7 +103,7 @@ export function renderIbcsTable(ctx: IbcsRenderContext): void {
       'Financial Statement';
     const defaultTitle = [
       measureLabel,
-      unit.headerUnitLabel,
+      formatTitleUnit(measureLabel, unit),
       hasComparison ? `· ${acLabel} vs ${cmpLabel}` : '',
     ]
       .filter((s) => s.length > 0)
@@ -128,21 +129,25 @@ export function renderIbcsTable(ctx: IbcsRenderContext): void {
     totalPos,
     sortBy,
     polarity,
+    isPercentMetric: unit.isPercentMetric,
   });
 
   // Compute shared column scales (exclude grand total so detail bars aren't dwarfed).
   const scaleRows = rows.filter((r) => !r.isTotal);
   const scaleSource = scaleRows.length > 0 ? scaleRows : rows;
 
+  let minPrim = 0;
   let maxPrim = 0;
   let maxAbsDelta = 0;
   let maxPct = 10;
   for (const r of scaleSource) {
     if (r.primaryValue != null) {
-      maxPrim = Math.max(maxPrim, Math.abs(r.primaryValue));
+      minPrim = Math.min(minPrim, r.primaryValue);
+      maxPrim = Math.max(maxPrim, r.primaryValue);
     }
     if (r.comparisonValue != null) {
-      maxPrim = Math.max(maxPrim, Math.abs(r.comparisonValue));
+      minPrim = Math.min(minPrim, r.comparisonValue);
+      maxPrim = Math.max(maxPrim, r.comparisonValue);
     }
     if (r.variance.deltaAbs != null) {
       maxAbsDelta = Math.max(maxAbsDelta, Math.abs(r.variance.deltaAbs));
@@ -155,7 +160,7 @@ export function renderIbcsTable(ctx: IbcsRenderContext): void {
   if (manualMax > 0) {
     maxPrim = manualMax;
   }
-  if (maxPrim === 0) {
+  if (maxPrim === minPrim) {
     maxPrim = 1;
   }
   if (maxAbsDelta === 0) {
@@ -224,7 +229,9 @@ export function renderIbcsTable(ctx: IbcsRenderContext): void {
 
   // --- Table Body ---
   const tbody = htmlEl('tbody');
-  const xPrimInline = scaleLinear().domain([0, maxPrim * 1.05]).range([2, 96]);
+  const xPrimInline = scaleLinear()
+    .domain([minPrim < 0 ? minPrim * 1.05 : 0, maxPrim * 1.05])
+    .range([2, 96]);
   const xAbsInline = scaleLinear()
     .domain([-maxAbsDelta * 1.05, maxAbsDelta * 1.05])
     .range([4, 86]);
@@ -446,10 +453,12 @@ function createInlineComparisonSvg(options: {
   );
 
   if (comparison != null) {
-    const w = Math.max(1, xScale(Math.abs(comparison)) - zeroX);
+    const endX = xScale(comparison);
+    const x = Math.min(zeroX, endX);
+    const w = Math.max(1, Math.abs(endX - zeroX));
     svg.appendChild(
       createScenarioRect({
-        x: zeroX,
+        x,
         y: 2,
         width: w,
         height: 8,
@@ -460,10 +469,12 @@ function createInlineComparisonSvg(options: {
     );
   }
   if (primary != null) {
-    const w = Math.max(1, xScale(Math.abs(primary)) - zeroX);
+    const endX = xScale(primary);
+    const x = Math.min(zeroX, endX);
+    const w = Math.max(1, Math.abs(endX - zeroX));
     svg.appendChild(
       createScenarioRect({
-        x: zeroX,
+        x,
         y: comparison != null ? 6 : 4,
         width: w,
         height: 9,
@@ -560,38 +571,49 @@ function buildTableRows(options: {
   readonly totalPos: string;
   readonly sortBy: string;
   readonly polarity: MetricPolarity;
+  readonly isPercentMetric: boolean;
 }): readonly TableRowModel[] {
-  const {points, hasMultiDim, totalPos, sortBy, polarity} = options;
+  const {points, hasMultiDim, totalPos, sortBy, polarity, isPercentMetric} =
+    options;
 
   let grandPrim = 0;
+  let grandPrimCount = 0;
   let grandCmp = 0;
-  let hasGrandPrim = false;
-  let hasGrandCmp = false;
+  let grandCmpCount = 0;
 
   for (const pt of points) {
     if (pt.primaryValue != null) {
       grandPrim += pt.primaryValue;
-      hasGrandPrim = true;
+      grandPrimCount += 1;
     }
     if (pt.comparisonValue != null) {
       grandCmp += pt.comparisonValue;
-      hasGrandCmp = true;
+      grandCmpCount += 1;
     }
   }
 
+  const aggGrandPrim =
+    grandPrimCount > 0
+      ? isPercentMetric
+        ? grandPrim / grandPrimCount
+        : grandPrim
+      : null;
+  const aggGrandCmp =
+    grandCmpCount > 0
+      ? isPercentMetric
+        ? grandCmp / grandCmpCount
+        : grandCmp
+      : null;
+
   const grandRow: TableRowModel = {
-    label: 'Total',
+    label: isPercentMetric ? 'Average' : 'Total',
     depth: 0,
     isTotal: true,
     isSubtotal: false,
-    primaryValue: hasGrandPrim ? grandPrim : null,
+    primaryValue: aggGrandPrim,
     primaryScenario: 'AC',
-    comparisonValue: hasGrandCmp ? grandCmp : null,
-    variance: computeVariance(
-      hasGrandPrim ? grandPrim : null,
-      hasGrandCmp ? grandCmp : null,
-      polarity,
-    ),
+    comparisonValue: aggGrandCmp,
+    variance: computeVariance(aggGrandPrim, aggGrandCmp, polarity),
   };
 
   const bodyRows: TableRowModel[] = [];
@@ -620,30 +642,41 @@ function buildTableRows(options: {
     const aggregates: GroupAggregate[] = [];
     for (const [label, children] of groups.entries()) {
       let sumP = 0;
+      let countP = 0;
       let sumC = 0;
-      let hasP = false;
-      let hasC = false;
+      let countC = 0;
       for (const c of children) {
         if (c.primaryValue != null) {
           sumP += c.primaryValue;
-          hasP = true;
+          countP += 1;
         }
         if (c.comparisonValue != null) {
           sumC += c.comparisonValue;
-          hasC = true;
+          countC += 1;
         }
       }
+      const aggP = countP > 0 ? (isPercentMetric ? sumP / countP : sumP) : null;
+      const aggC = countC > 0 ? (isPercentMetric ? sumC / countC : sumC) : null;
       aggregates.push({
         label,
-        primary: hasP ? sumP : null,
-        comparison: hasC ? sumC : null,
-        variance: computeVariance(hasP ? sumP : null, hasC ? sumC : null, polarity),
-        children: sortPointsForTable(children, sortBy),
+        primary: aggP,
+        comparison: aggC,
+        variance: computeVariance(aggP, aggC, polarity),
+        children: sortPointsForTable(children, sortBy, polarity),
       });
     }
 
     if (sortBy !== 'query_order') {
-      aggregates.sort((a, b) => compareForSort(a.primary, a.variance, b.primary, b.variance, sortBy));
+      aggregates.sort((a, b) =>
+        compareForSort(
+          a.primary,
+          a.variance,
+          b.primary,
+          b.variance,
+          sortBy,
+          polarity,
+        ),
+      );
     }
 
     for (const grp of aggregates) {
@@ -673,7 +706,7 @@ function buildTableRows(options: {
       }
     }
   } else {
-    const sorted = sortPointsForTable(points, sortBy);
+    const sorted = sortPointsForTable(points, sortBy, polarity);
     for (const pt of sorted) {
       bodyRows.push({
         label: pt.category,
@@ -701,12 +734,20 @@ function buildTableRows(options: {
 function sortPointsForTable(
   points: readonly IbcsDataPoint[],
   sortBy: string,
+  polarity: MetricPolarity,
 ): readonly IbcsDataPoint[] {
   if (sortBy === 'query_order') {
     return points;
   }
   return [...points].sort((a, b) =>
-    compareForSort(a.primaryValue, a.variance, b.primaryValue, b.variance, sortBy),
+    compareForSort(
+      a.primaryValue,
+      a.variance,
+      b.primaryValue,
+      b.variance,
+      sortBy,
+      polarity,
+    ),
   );
 }
 
@@ -716,12 +757,25 @@ function compareForSort(
   bPrim: number | null,
   bVar: VarianceResult,
   sortBy: string,
+  polarity: MetricPolarity,
 ): number {
   switch (sortBy) {
-    case 'variance_desc':
-      return (bVar.deltaAbs ?? -Infinity) - (aVar.deltaAbs ?? -Infinity);
-    case 'variance_pct_desc':
-      return (bVar.deltaPct ?? -Infinity) - (aVar.deltaPct ?? -Infinity);
+    case 'variance_desc': {
+      const av = aVar.deltaAbs;
+      const bv = bVar.deltaAbs;
+      if (av == null || bv == null) {
+        return av == null ? (bv == null ? 0 : 1) : -1;
+      }
+      return polarity === 'lower_is_good' ? av - bv : bv - av;
+    }
+    case 'variance_pct_desc': {
+      const av = aVar.deltaPct;
+      const bv = bVar.deltaPct;
+      if (av == null || bv == null) {
+        return av == null ? (bv == null ? 0 : 1) : -1;
+      }
+      return polarity === 'lower_is_good' ? av - bv : bv - av;
+    }
     default:
       return (bPrim ?? -Infinity) - (aPrim ?? -Infinity);
   }

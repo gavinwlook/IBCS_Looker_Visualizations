@@ -149,6 +149,25 @@ export function resolveUnitScale(
   };
 }
 
+/**
+ * Returns the header unit fragment for a chart title, suppressing redundant
+ * `"in %"` when the measure label already contains `"%"` (custom unit labels
+ * are always preserved).
+ */
+export function formatTitleUnit(
+  measureLabel: string,
+  unit: UnitScaleContext,
+): string {
+  if (
+    unit.isPercentMetric &&
+    unit.headerUnitLabel === 'in %' &&
+    measureLabel.includes('%')
+  ) {
+    return '';
+  }
+  return unit.headerUnitLabel;
+}
+
 /** Formats a primary scaled value cleanly for IBCS direct labels. */
 export function formatScaledValue(
   rawValue: number | null | undefined,

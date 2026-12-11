@@ -1,7 +1,7 @@
 /**
  * Synthetic Looker Visualization API v2 `json_detail` fixtures covering both
  * LookML data shapes (Shape B pivoted `version`: AC/rFC/PL/PY and Shape A flat
- * scenario measures) for local browser testing of all 4 compiled IBCS bundles.
+ * scenario measures) for local browser testing of all 7 compiled IBCS bundles.
  */
 window.IBCS_MOCK_FIXTURES = {
   // Shape B: Pivoted scenario fiscal time series (Apr-Oct AC, Nov-Mar rFC vs PY & PL)

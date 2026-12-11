@@ -20,6 +20,7 @@ import {
   formatScaledValue,
   formatSignedDelta,
   formatSignedPercent,
+  formatTitleUnit,
   formatValueWithUnit,
   getConfigBoolean,
   getConfigNumber,
@@ -148,11 +149,12 @@ export function renderPinChart(ctx: IbcsRenderContext): void {
         : rawShort) ||
       rawFull ||
       'Metric';
+    const titleUnit = formatTitleUnit(measureLabel, unit);
     const metricDescriptor = hasComparison
       ? isPercentMode
         ? `Δ${cmpLabel}%`
-        : `Δ${cmpLabel} ${unit.headerUnitLabel}`.trim()
-      : `${measureLabel} ${unit.headerUnitLabel}`.trim();
+        : `Δ${cmpLabel} ${titleUnit}`.trim()
+      : `${measureLabel} ${titleUnit}`.trim();
     const defaultTitle = [
       hasComparison ? `${measureLabel} · ${metricDescriptor}` : metricDescriptor,
       useSmallMultiples ? '(Shared Scale Small Multiples)' : '',
@@ -199,6 +201,7 @@ export function renderPinChart(ctx: IbcsRenderContext): void {
       dataset.groups,
       dataset.points,
       orientation === 'vertical' ? 'query_order' : sortMode,
+      unit.isPercentMetric,
     );
     const cols =
       orderedGroups.length >= 3 && availW >= 620
@@ -1087,19 +1090,27 @@ function sortGroupsForPins(
   groups: readonly string[],
   points: readonly IbcsDataPoint[],
   mode: string,
+  isPercentMetric: boolean,
 ): readonly string[] {
   if (mode === 'query_order') {
     return groups;
   }
-  const totals = new Map<string, number>();
+  const sums = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const pt of points) {
     if (pt.group != null && pt.primaryValue != null) {
-      totals.set(pt.group, (totals.get(pt.group) ?? 0) + pt.primaryValue);
+      sums.set(pt.group, (sums.get(pt.group) ?? 0) + pt.primaryValue);
+      counts.set(pt.group, (counts.get(pt.group) ?? 0) + 1);
     }
   }
-  return [...groups].sort(
-    (a, b) => (totals.get(b) ?? -Infinity) - (totals.get(a) ?? -Infinity),
-  );
+  const score = (g: string): number => {
+    const s = sums.get(g);
+    if (s == null) {
+      return -Infinity;
+    }
+    return isPercentMetric ? s / (counts.get(g) ?? 1) : s;
+  };
+  return [...groups].sort((a, b) => score(b) - score(a));
 }
 
 function createGroupCardHeader(
@@ -1110,21 +1121,30 @@ function createGroupCardHeader(
   palette: IbcsPalette,
 ): HTMLDivElement {
   let sumPrim = 0;
+  let countPrim = 0;
   let sumCmp = 0;
-  let hasCmp = false;
+  let countCmp = 0;
   for (const p of points) {
     if (p.primaryValue != null) {
       sumPrim += p.primaryValue;
+      countPrim += 1;
     }
     if (p.comparisonValue != null) {
       sumCmp += p.comparisonValue;
-      hasCmp = true;
+      countCmp += 1;
     }
   }
+  const aggPrim =
+    unit.isPercentMetric && countPrim > 0 ? sumPrim / countPrim : sumPrim;
+  const aggCmp =
+    unit.isPercentMetric && countCmp > 0 ? sumCmp / countCmp : sumCmp;
+  const hasCmp = countCmp > 0;
+  const delta = aggPrim - aggCmp;
   const deltaPct =
-    hasCmp && Math.abs(sumCmp) > 1e-9
-      ? ((sumPrim - sumCmp) / Math.abs(sumCmp)) * 100
-      : null;
+    hasCmp && Math.abs(aggCmp) > 1e-9 ? (delta / Math.abs(aggCmp)) * 100 : null;
+  const cmpText = unit.isPercentMetric
+    ? `${formatSignedDelta(delta, unit)} vs ${cmpLabel}`
+    : `${formatSignedPercent(deltaPct)} vs ${cmpLabel}`;
 
   const bar = htmlEl('div', {
     style: `display:flex;justify-content:space-between;align-items:baseline;gap:6px;border-bottom:1px solid ${palette.borderLight};padding-bottom:3px;margin-bottom:4px;font-family:${IBCS_TYPOGRAPHY.fontFamily};`,
@@ -1138,9 +1158,7 @@ function createGroupCardHeader(
   bar.appendChild(
     htmlEl('span', {
       style: `font-size:11px;color:${palette.textMuted};font-variant-numeric:tabular-nums;`,
-      text: hasCmp
-        ? `${formatSignedPercent(deltaPct)} vs ${cmpLabel}`
-        : formatScaledValue(sumPrim, unit),
+      text: hasCmp ? cmpText : formatScaledValue(aggPrim, unit),
     }),
   );
   return bar;
@@ -1154,8 +1172,9 @@ function buildPinSummary(
 ): string {
   let sumPrim = 0;
   let primCount = 0;
-  let sumCmp = 0;
-  let cmpCount = 0;
+  let matchedPrim = 0;
+  let matchedCmp = 0;
+  let matchedCount = 0;
   let favCount = 0;
   let validCount = 0;
   for (const pt of dataset.points) {
@@ -1163,9 +1182,10 @@ function buildPinSummary(
       sumPrim += pt.primaryValue;
       primCount += 1;
     }
-    if (pt.comparisonValue != null) {
-      sumCmp += pt.comparisonValue;
-      cmpCount += 1;
+    if (pt.primaryValue != null && pt.comparisonValue != null) {
+      matchedPrim += pt.primaryValue;
+      matchedCmp += pt.comparisonValue;
+      matchedCount += 1;
     }
     if (pt.variance.isFavorable != null) {
       validCount += 1;
@@ -1176,18 +1196,22 @@ function buildPinSummary(
   }
   const aggPrim =
     unit.isPercentMetric && primCount > 0 ? sumPrim / primCount : sumPrim;
-  const aggCmp =
-    unit.isPercentMetric && cmpCount > 0 ? sumCmp / cmpCount : sumCmp;
   const prefix = unit.isPercentMetric ? 'Avg' : 'Total';
   if (primCount === 0) {
     return 'No numeric values';
   }
-  if (!hasComparison || validCount === 0) {
+  if (!hasComparison || validCount === 0 || matchedCount === 0) {
     return `${prefix} ${formatValueWithUnit(aggPrim, unit)} across ${dataset.points.length} items`;
   }
-  const deltaAbs = aggPrim - aggCmp;
+  const aggMatchedPrim = unit.isPercentMetric
+    ? matchedPrim / matchedCount
+    : matchedPrim;
+  const aggMatchedCmp = unit.isPercentMetric
+    ? matchedCmp / matchedCount
+    : matchedCmp;
+  const deltaAbs = aggMatchedPrim - aggMatchedCmp;
   const deltaPct =
-    Math.abs(aggCmp) > 1e-9 ? (deltaAbs / Math.abs(aggCmp)) * 100 : null;
+    Math.abs(aggMatchedCmp) > 1e-9 ? (deltaAbs / Math.abs(aggMatchedCmp)) * 100 : null;
   const cmpLabel = getScenarioLabel(dataset.mapping, dataset.mapping.comparisonRole);
   const direction =
     polarity === 'higher_is_good'
@@ -1197,5 +1221,8 @@ function buildPinSummary(
       : deltaAbs <= 0
         ? 'under'
         : 'over';
+  if (unit.isPercentMetric) {
+    return `${prefix} ${formatValueWithUnit(aggPrim, unit)} (${formatSignedDelta(deltaAbs, unit)} ${direction} ${cmpLabel}) · Favorable in ${favCount}/${validCount} items`;
+  }
   return `${prefix} ${formatValueWithUnit(aggPrim, unit)} (${formatSignedDelta(deltaAbs, unit)} / ${formatSignedPercent(deltaPct)} ${direction} ${cmpLabel}) · Favorable in ${favCount}/${validCount} items`;
 }

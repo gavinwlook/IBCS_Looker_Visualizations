@@ -264,7 +264,7 @@
       for (const r of runs) {
         const plugin = registeredPlugins[r.id];
         if (!plugin) {
-          r.el.textContent = `Plugin ${r.id} not loaded (run build_all.sh first).`;
+          r.el.textContent = `Plugin ${r.id} not loaded (run npm run build first).`;
           continue;
         }
         if (!created.has(r.id)) {

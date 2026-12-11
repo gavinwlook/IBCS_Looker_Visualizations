@@ -128,4 +128,45 @@ describe('ibcs_timeseries visualization', () => {
     expect(container.textContent).not.toContain('% %');
     expect(container.textContent).not.toContain('50.0%');
   });
+
+  it('breaks line paths across missing periods and reconciles summary delta over matched periods', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.month', label: 'Month'}],
+        measure_like: [{name: 'fin.rev', label: 'Net Revenue'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {'fin.month': {value: 'Jan'}, 'fin.rev': {'AC': {value: 100}, 'PY': {value: 90}}},
+      {'fin.month': {value: 'Feb'}, 'fin.rev': {'AC': {value: 110}, 'PY': {value: 95}}},
+      {'fin.month': {value: 'Mar'}, 'fin.rev': {'AC': {value: null}, 'PY': {value: 98}}},
+      {'fin.month': {value: 'Apr'}, 'fin.rev': {'AC': {value: 120}, 'PY': {value: 102}}},
+      {'fin.month': {value: 'May'}, 'fin.rev': {'AC': {value: 125}, 'PY': {value: 108}}},
+    ];
+
+    ibcsTimeSeriesPlugin.create(container, {});
+    ibcsTimeSeriesPlugin.updateAsync(
+      data,
+      container,
+      {'comparison_scenario': 'PY', 'chart_style': 'line'},
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const paths = Array.from(container.querySelectorAll('svg path')).map(
+      (el) => el.getAttribute('d') ?? '',
+    );
+    // AC line has two separate M...L... runs broken across the null Mar period.
+    const acPath = paths.find((d) => (d.match(/M/g) ?? []).length === 2);
+    expect(acPath).toBeDefined();
+    // Matched delta across the 4 AC periods is 455 - 395 = +60 (+15.2% above PY).
+    expect(container.textContent).toContain('+60');
+    expect(container.textContent).toContain('above PY');
+    expect(container.textContent).toContain('Favorable in 4/4 periods');
+  });
 });
