@@ -145,4 +145,149 @@ describe('ibcs_tree visualization', () => {
     expect(svg!.textContent).toContain('Rebates');
     expect(svg!.textContent).toContain('−');
   });
+
+  it('sums absolute measures across rows even when the label sounds like a ratio', () => {
+    const eur = {value_format: '#,##0.0,, "mEUR"'};
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.region', label: 'Region'}],
+        measure_like: [
+          {name: 'fin.turnover', label: 'Turnover', ...eur},
+          {name: 'fin.cogs', label: 'COGS', ...eur},
+          {name: 'fin.gross_margin', label: 'Gross Margin', ...eur},
+        ],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const row = (
+      region: string,
+      turnover: number,
+      cogs: number,
+      margin: number,
+    ): LookerRow => ({
+      'fin.region': {value: region},
+      'fin.turnover': {'AC': {value: turnover * 1e6}, 'PY': {value: turnover * 0.9e6}},
+      'fin.cogs': {'AC': {value: cogs * 1e6}, 'PY': {value: cogs * 0.9e6}},
+      'fin.gross_margin': {'AC': {value: margin * 1e6}, 'PY': {value: margin * 0.9e6}},
+    });
+    const data: LookerRow[] = [
+      row('Europe', 500, 400, 100),
+      row('Americas', 1000, 800, 200),
+      row('APAC', 1500, 1200, 300),
+    ];
+
+    ibcsTreePlugin.create(container, {});
+    ibcsTreePlugin.updateAsync(
+      data,
+      container,
+      {
+        'comparison_scenario': 'PY',
+        'tree_mode': 'kpi_formula',
+        'custom_formula': 'Gross Margin = Turnover - COGS',
+      },
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    // Totals across the three regions, not their averages (200 / 1,000 / 800).
+    expect(svg!.textContent).toContain('600 mEUR');
+    expect(svg!.textContent).toContain('3,000 mEUR');
+    expect(svg!.textContent).toContain('2,400 mEUR');
+  });
+
+  it('labels the root of a percentage breakdown as an average, not a total', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.product', label: 'Product Group'}],
+        measure_like: [
+          {
+            name: 'fin.margin_pct',
+            label: 'Gross Margin %',
+            value_format_name: 'percent_1',
+          },
+        ],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {'fin.product': {value: 'Oncology'}, 'fin.margin_pct': {'AC': {value: 0.62}, 'PY': {value: 0.6}}},
+      {'fin.product': {value: 'Urology'}, 'fin.margin_pct': {'AC': {value: 0.41}, 'PY': {value: 0.45}}},
+    ];
+
+    ibcsTreePlugin.create(container, {});
+    ibcsTreePlugin.updateAsync(
+      data,
+      container,
+      {'comparison_scenario': 'PY', 'tree_mode': 'dimension_hierarchy'},
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    expect(container.textContent).toContain('Avg Gross Margin %');
+    expect(container.textContent).toContain('51.5%');
+    expect(container.textContent).not.toContain('Total Gross Margin');
+    expect(container.textContent).not.toContain('% in %');
+  });
+
+  it('colors divisor operands neutrally instead of as unfavorable', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [],
+        measure_like: [
+          {name: 'kpi.margin', label: 'Profit Margin', value_format_name: 'percent_1'},
+          {name: 'kpi.income', label: 'Net Income'},
+          {name: 'kpi.revenue', label: 'Net Revenue'},
+        ],
+      },
+      pivots: [
+        {key: 'AC', data: {'kpi.version': 'AC'}},
+        {key: 'PY', data: {'kpi.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {
+        'kpi.margin': {'AC': {value: 0.15}, 'PY': {value: 0.14}},
+        'kpi.income': {'AC': {value: 150}, 'PY': {value: 126}},
+        'kpi.revenue': {'AC': {value: 1000}, 'PY': {value: 900}},
+      },
+    ];
+
+    ibcsTreePlugin.create(container, {});
+    ibcsTreePlugin.updateAsync(
+      data,
+      container,
+      {
+        'comparison_scenario': 'PY',
+        'custom_formula': 'Profit Margin = Net Income / Net Revenue',
+      },
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    const accentFill = (label: string): string | null => {
+      for (const rect of Array.from(svg!.querySelectorAll('rect[width="4"]'))) {
+        if (rect.parentElement?.textContent?.includes(label)) {
+          return rect.getAttribute('fill');
+        }
+      }
+      return null;
+    };
+    // Net Income grew: favorable green. Net Revenue also grew, but as the
+    // divisor it is reported in neutral grey rather than unfavorable red.
+    expect(accentFill('Net Income')).toBe('#1B8A5A');
+    expect(accentFill('Net Revenue')).toBe('#404040');
+  });
 });

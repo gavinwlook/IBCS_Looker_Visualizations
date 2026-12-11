@@ -359,16 +359,25 @@ export function resolveScenarioMapping(
   };
 
   // Fallback for generic Explores without IBCS names: 1st candidate = AC, 2nd = PL.
+  // The PL fallback only ever claims a candidate with no recognized scenario
+  // role: a series already identified as PY (or a second forecast such as FCT)
+  // must never be relabelled and drawn with Plan notation.
   const firstFallback = candidates[0];
   const acCand = resolveSlot('scenario_ac', 'AC', firstFallback);
   const fcCand = resolveSlot('scenario_fc', 'FC');
   const secondFallback = candidates.find(
-    (c) => c.key !== acCand?.key && c.key !== fcCand?.key,
+    (c) =>
+      c.inferredRole == null &&
+      c.key !== acCand?.key &&
+      c.key !== fcCand?.key,
   );
   const plCand = resolveSlot('scenario_pl', 'PL', secondFallback);
   const pyCand = resolveSlot('scenario_py', 'PY');
 
-  const comparePref = readStringOpt(config, 'comparison_scenario');
+  // Looker does not reliably inject option defaults into `config` before the
+  // user first touches the Edit pane, so an absent preference must behave like
+  // the declared default of the `comparison_scenario` option (Prior Year).
+  const comparePref = readStringOpt(config, 'comparison_scenario') ?? 'PY';
   let comparisonRole: 'PL' | 'PY';
   let comparisonKey: string | null;
   if (comparePref === 'PY' && pyCand != null) {

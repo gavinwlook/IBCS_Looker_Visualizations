@@ -142,4 +142,104 @@ describe('ibcs-core data_adapter', () => {
     expect(extracted.activePivots.length).toBe(1);
     expect(extracted.activePivots[0].key).toBe('AC');
   });
+
+  it('never repurposes a recognized PY or secondary forecast series as Plan', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.month', label: 'Month'}],
+        measure_like: [{name: 'fin.revenue', label: 'Net Revenue'}],
+      },
+      // PY sorts first, as Looker orders pivot columns alphabetically.
+      pivots: [
+        {key: 'PY', data: {'fin.version': 'PY'}},
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'rFC', data: {'fin.version': 'rFC'}},
+        {key: 'FCT', data: {'fin.version': 'FCT'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {
+        'fin.month': {value: 'Apr'},
+        'fin.revenue': {
+          'PY': {value: 100},
+          'AC': {value: 110},
+          'rFC': {value: 111},
+          'FCT': {value: 500},
+        },
+      },
+    ];
+
+    const unconfigured = normalizeIbcsData(data, queryResponse, {});
+    const planRequested = normalizeIbcsData(data, queryResponse, {
+      'comparison_scenario': 'PL',
+    });
+
+    for (const dataset of [unconfigured, planRequested]) {
+      expect(dataset.mapping.plKey).toBeNull();
+      expect(dataset.mapping.comparisonRole).toBe('PY');
+      expect(dataset.mapping.comparisonKey).toBe('PY');
+      expect(dataset.points[0].variance.deltaAbs).toBe(10);
+    }
+  });
+
+  it('compares against Prior Year by default when both PL and PY exist', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.month', label: 'Month'}],
+        measure_like: [{name: 'fin.revenue', label: 'Net Revenue'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PL', data: {'fin.version': 'PL'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {
+        'fin.month': {value: 'Apr'},
+        'fin.revenue': {
+          'AC': {value: 110},
+          'PL': {value: 120},
+          'PY': {value: 100},
+        },
+      },
+    ];
+
+    // Looker may omit option defaults from `config` until the Edit pane is used.
+    const unconfigured = normalizeIbcsData(data, queryResponse, {});
+    const planRequested = normalizeIbcsData(data, queryResponse, {
+      'comparison_scenario': 'PL',
+    });
+
+    expect(unconfigured.mapping.comparisonRole).toBe('PY');
+    expect(unconfigured.points[0].variance.deltaAbs).toBe(10);
+    expect(planRequested.mapping.comparisonRole).toBe('PL');
+    expect(planRequested.points[0].variance.deltaAbs).toBe(-10);
+  });
+
+  it('still uses an unrecognized second series as the comparison', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'sales.region', label: 'Region'}],
+        measure_like: [
+          {name: 'sales.current', label: 'Current'},
+          {name: 'sales.benchmark', label: 'Benchmark'},
+        ],
+      },
+    };
+    const data: LookerRow[] = [
+      {
+        'sales.region': {value: 'Europe'},
+        'sales.current': {value: 80},
+        'sales.benchmark': {value: 100},
+      },
+    ];
+
+    const dataset = normalizeIbcsData(data, queryResponse, {});
+
+    expect(dataset.mapping.acKey).toBe('sales.current');
+    expect(dataset.mapping.comparisonRole).toBe('PL');
+    expect(dataset.mapping.comparisonKey).toBe('sales.benchmark');
+    expect(dataset.points[0].variance.deltaAbs).toBe(-20);
+  });
 });

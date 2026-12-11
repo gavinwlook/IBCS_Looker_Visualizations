@@ -104,4 +104,74 @@ describe('ibcs_line visualization', () => {
     expect(container.textContent).toContain('Europe');
     expect(container.textContent).toContain('Americas');
   });
+
+  it('breaks the line at a missing period instead of interpolating across it', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.month', label: 'Month'}],
+        measure_like: [{name: 'fin.revenue', label: 'Net Revenue'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const months = [
+      ['Apr', 100, 95],
+      ['May', 104, 97],
+      ['Jun', null, null],
+      ['Jul', 110, 101],
+      ['Aug', 113, 103],
+    ] as const;
+    const data: LookerRow[] = months.map(([m, ac, py]) => ({
+      'fin.month': {value: m},
+      'fin.revenue': {'AC': {value: ac}, 'PY': {value: py}},
+    }));
+
+    ibcsLinePlugin.create(container, {});
+    ibcsLinePlugin.updateAsync(
+      data,
+      container,
+      {'comparison_scenario': 'PY'},
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    // Apr-May and Jul-Aug are drawn as separate segments on both lines.
+    expect(svg!.querySelectorAll('path[stroke-width="2.5"]').length).toBe(2);
+    expect(svg!.querySelectorAll('path[stroke-width="1.8"]').length).toBe(2);
+    // Four periods have data: four AC markers plus four PY markers.
+    expect(svg!.querySelectorAll('circle').length).toBe(8);
+  });
+
+  it('draws a recognized Prior Year series with PY notation when unconfigured', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.month', label: 'Month'}],
+        measure_like: [{name: 'fin.revenue', label: 'Net Revenue'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PY', data: {'fin.version': 'PY'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {'fin.month': {value: 'Apr'}, 'fin.revenue': {'AC': {value: 100}, 'PY': {value: 95}}},
+      {'fin.month': {value: 'May'}, 'fin.revenue': {'AC': {value: 104}, 'PY': {value: 97}}},
+    ];
+
+    ibcsLinePlugin.create(container, {});
+    // Empty config: Looker has not injected the option defaults yet.
+    ibcsLinePlugin.updateAsync(data, container, {}, queryResponse, {print: true}, () => {});
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    // PY is a solid grey line with round markers, never dashed Plan squares.
+    expect(svg!.querySelectorAll('path[stroke-dasharray="4,3"]').length).toBe(0);
+    expect(svg!.querySelectorAll('rect[stroke-width="1.4"]').length).toBe(0);
+    expect(svg!.querySelectorAll('circle').length).toBe(4);
+  });
 });

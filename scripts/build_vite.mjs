@@ -1,6 +1,5 @@
 /**
- * Helper script for building all 4 Looker IIFE bundles sequentially after
- * migrating this repo to standalone Git + Vite (`pnpm build`).
+ * Helper script for building all 7 Looker IIFE bundles sequentially (`npm run build`).
  */
 import {execFileSync} from 'node:child_process';
 

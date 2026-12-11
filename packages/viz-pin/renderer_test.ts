@@ -90,4 +90,72 @@ describe('ibcs_pin_chart visualization', () => {
     expect(svg!.textContent).toContain('ΔPL%');
     expect(svg!.textContent).toContain('rFC');
   });
+
+  it('lists the most favorable variance first, respecting metric polarity', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.supplier', label: 'Supplier'}],
+        measure_like: [{name: 'fin.cost', label: 'Operating Cost'}],
+      },
+      pivots: [
+        {key: 'AC', data: {'fin.version': 'AC'}},
+        {key: 'PL', data: {'fin.version': 'PL'}},
+      ],
+    };
+    const data: LookerRow[] = [
+      {'fin.supplier': {value: 'Overspend'}, 'fin.cost': {'AC': {value: 120}, 'PL': {value: 100}}},
+      {'fin.supplier': {value: 'Saving'}, 'fin.cost': {'AC': {value: 80}, 'PL': {value: 100}}},
+    ];
+    const orderFor = (polarity: string): string[] => {
+      ibcsPinPlugin.create(container, {});
+      ibcsPinPlugin.updateAsync(
+        data,
+        container,
+        {
+          'comparison_scenario': 'PL',
+          'orientation': 'horizontal',
+          'metric_polarity': polarity,
+        },
+        queryResponse,
+        {print: true},
+        () => {},
+      );
+      const text = container.querySelector('svg[role="img"]')!.textContent ?? '';
+      return ['Overspend', 'Saving'].sort(
+        (a, b) => text.indexOf(a) - text.indexOf(b),
+      );
+    };
+
+    // For costs the 20% saving is the best variance; for revenue-like metrics
+    // the +20% leads.
+    expect(orderFor('lower_is_good')).toEqual(['Saving', 'Overspend']);
+    expect(orderFor('higher_is_good')).toEqual(['Overspend', 'Saving']);
+  });
+
+  it('titles a plain value chart without repeating the measure name', () => {
+    const queryResponse: LookerQueryResponse = {
+      fields: {
+        dimension_like: [{name: 'fin.product', label: 'Product Group'}],
+        measure_like: [{name: 'fin.revenue', label: 'Net Revenue'}],
+      },
+    };
+    const data: LookerRow[] = [
+      {'fin.product': {value: 'Oncology'}, 'fin.revenue': {value: 510}},
+      {'fin.product': {value: 'Returns'}, 'fin.revenue': {value: -12}},
+    ];
+
+    ibcsPinPlugin.create(container, {});
+    ibcsPinPlugin.updateAsync(
+      data,
+      container,
+      {'orientation': 'horizontal'},
+      queryResponse,
+      {print: true},
+      () => {},
+    );
+
+    expect(container.textContent).toContain('Net Revenue');
+    expect(container.textContent).not.toContain('Net Revenue · Net Revenue');
+    expect(container.textContent).toContain('-12');
+  });
 });

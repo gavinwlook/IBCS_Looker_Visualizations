@@ -1,12 +1,11 @@
 /**
- * Standalone Vite config template for migrating this repository to external Git.
- *
- * Builds each visualization entrypoint into a self-contained classic IIFE
+ * Builds each IBCS visualization entrypoint into a self-contained classic IIFE
  * script under `viz/ibcs_*.js` compatible with Looker `manifest.lkml`.
  *
- * Usage after migrating out of Standalone:
- *   VIZ_ENTRY=timeseries pnpm vite build
- *   (or run `pnpm build` with `scripts/build_vite.mjs`)
+ * Usage:
+ *   npm run build
+ *   # or build a single chart:
+ *   VIZ_ENTRY=timeseries npx vite build
  */
 import {defineConfig} from 'vite';
 

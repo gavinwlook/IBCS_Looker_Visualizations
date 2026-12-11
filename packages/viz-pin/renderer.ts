@@ -37,6 +37,7 @@ import {
   resolveUnitScale,
   scaleBand,
   scaleLinear,
+  selectCategoryLabelIndices,
   svgEl,
   truncateLabel,
   type IbcsDataPoint,
@@ -87,6 +88,8 @@ interface PinDomainBounds {
   readonly maxAbs: number;
   readonly isPercentMode: boolean;
   readonly hasComparison: boolean;
+  /** Plain-value mode (no comparison) with at least one negative value. */
+  readonly hasNegativeValues: boolean;
 }
 
 /** Renders the IBCS Pin / Lollipop Variance visualization. */
@@ -151,7 +154,7 @@ export function renderPinChart(ctx: IbcsRenderContext): void {
         : `Δ${cmpLabel} ${unit.headerUnitLabel}`.trim()
       : `${measureLabel} ${unit.headerUnitLabel}`.trim();
     const defaultTitle = [
-      `${measureLabel} · ${metricDescriptor}`,
+      hasComparison ? `${measureLabel} · ${metricDescriptor}` : metricDescriptor,
       useSmallMultiples ? '(Shared Scale Small Multiples)' : '',
     ]
       .filter((s) => s.length > 0)
@@ -214,7 +217,7 @@ export function renderPinChart(ctx: IbcsRenderContext): void {
       const pts =
         orientation === 'vertical'
           ? rawPts
-          : sortPointsForPins(rawPts, sortMode);
+          : sortPointsForPins(rawPts, sortMode, polarity);
 
       const card = htmlEl('div', {
         style: `border:1px solid ${palette.borderLight};border-radius:3px;padding:6px;background:${palette.surfaceBg};min-width:0;`,
@@ -278,7 +281,7 @@ export function renderPinChart(ctx: IbcsRenderContext): void {
     });
     ctx.reportPrintHeight(availH + headerHeight + 18);
   } else {
-    const sorted = sortPointsForPins(dataset.points, sortMode);
+    const sorted = sortPointsForPins(dataset.points, sortMode, polarity);
     const singleH = Math.max(availH, sorted.length * 30 + 34);
     drawHorizontalPins({
       host: body,
@@ -306,6 +309,7 @@ function computeGlobalPinBounds(
   manualMax: number,
 ): PinDomainBounds {
   let maxAbs = 0;
+  let hasNegativeValues = false;
   for (const pt of points) {
     if (isPercentMode) {
       if (pt.variance.deltaPct != null) {
@@ -320,6 +324,9 @@ function computeGlobalPinBounds(
       }
     } else if (pt.primaryValue != null) {
       maxAbs = Math.max(maxAbs, Math.abs(pt.primaryValue));
+      if (pt.primaryValue < 0) {
+        hasNegativeValues = true;
+      }
     }
   }
   if (!isPercentMode && manualMax > 0) {
@@ -330,7 +337,7 @@ function computeGlobalPinBounds(
   } else if (maxAbs === 0) {
     maxAbs = 1;
   }
-  return {maxAbs, isPercentMode, hasComparison};
+  return {maxAbs, isPercentMode, hasComparison, hasNegativeValues};
 }
 
 interface VerticalPinDrawParams {
@@ -393,10 +400,20 @@ function drawVerticalPins(params: VerticalPinDrawParams): void {
     .paddingOuter(0.1);
   const bw = xBand.bandwidth();
   const labelStride = bw < 36 ? Math.ceil(36 / Math.max(10, bw)) : 1;
+  // Long period labels (e.g. `2026-04`) are thinned rather than truncated.
+  const categoryLabels = selectCategoryLabelIndices({
+    labels: points.map((p) => p.category),
+    bandStep: xBand.step(),
+    fontSize: compact ? 10 : IBCS_TYPOGRAPHY.axisSize,
+    minStride: labelStride,
+  });
+  // Variances are centered on zero; plain values only need the negative half
+  // of the axis when a negative value is actually present.
+  const isSymmetric = bounds.hasComparison || bounds.hasNegativeValues;
 
   const domainMax = bounds.maxAbs * 1.18;
   const yScale = scaleLinear()
-    .domain(bounds.hasComparison ? [-domainMax, domainMax] : [0, domainMax])
+    .domain(isSymmetric ? [-domainMax, domainMax] : [0, domainMax])
     .range([marginTop + plotH, marginTop]);
   const yZero = yScale(0);
 
@@ -423,7 +440,7 @@ function drawVerticalPins(params: VerticalPinDrawParams): void {
   // Subtle horizontal reference guides at +/- 50% of maxAbs
   const guideStep = niceGuideValue(bounds.maxAbs);
   if (guideStep > 0 && guideStep < bounds.maxAbs * 0.95) {
-    const guideVals = bounds.hasComparison ? [-guideStep, guideStep] : [guideStep];
+    const guideVals = isSymmetric ? [-guideStep, guideStep] : [guideStep];
     for (const gv of guideVals) {
       const gy = yScale(gv);
       svg.appendChild(
@@ -585,7 +602,7 @@ function drawVerticalPins(params: VerticalPinDrawParams): void {
       }
     }
 
-    if (showLabel) {
+    if (categoryLabels.visible.has(i)) {
       group.appendChild(
         svgEl(
           'text',
@@ -597,7 +614,7 @@ function drawVerticalPins(params: VerticalPinDrawParams): void {
             'font-size': compact ? 10 : IBCS_TYPOGRAPHY.axisSize,
             'font-style': pt.primaryScenario === 'FC' ? 'italic' : 'normal',
           },
-          truncateLabel(pt.category, bw < 44 ? 6 : 12),
+          truncateLabel(pt.category, categoryLabels.maxChars),
         ),
       );
     }
@@ -669,8 +686,12 @@ function drawHorizontalPins(params: HorizontalPinDrawParams): void {
   const bottomPad = 10;
   const plotH = Math.max(60, height - topPad - bottomPad);
   const labelColW = Math.min(170, Math.max(84, Math.round(width * 0.28)));
+  // Without a comparison the pin label already states the value, so the
+  // context column would only repeat it.
   const contextColW =
-    showContextValues && width >= 360 ? Math.min(115, Math.round(width * 0.18)) : 0;
+    showContextValues && bounds.hasComparison && width >= 360
+      ? Math.min(115, Math.round(width * 0.18))
+      : 0;
   const pinLeft = labelColW + contextColW + 10;
   const pinW = Math.max(120, width - pinLeft - 14);
 
@@ -681,11 +702,12 @@ function drawHorizontalPins(params: HorizontalPinDrawParams): void {
     .paddingOuter(0.12);
   const bw = yBand.bandwidth();
 
+  const isSymmetric = bounds.hasComparison || bounds.hasNegativeValues;
   const domainMax = bounds.maxAbs * 1.22;
   const xScale = scaleLinear()
-    .domain(bounds.hasComparison ? [-domainMax, domainMax] : [0, domainMax])
+    .domain(isSymmetric ? [-domainMax, domainMax] : [0, domainMax])
     .range(
-      bounds.hasComparison
+      isSymmetric
         ? [pinLeft + 44, pinLeft + pinW - 44]
         : [pinLeft + 4, pinLeft + pinW - 48],
     );
@@ -735,7 +757,7 @@ function drawHorizontalPins(params: HorizontalPinDrawParams): void {
       {
         x: xZero,
         y: 14,
-        'text-anchor': bounds.hasComparison ? 'middle' : 'start',
+        'text-anchor': isSymmetric ? 'middle' : 'start',
         fill: palette.textMuted,
         'font-size': IBCS_TYPOGRAPHY.axisSize,
         'font-weight': 600,
@@ -747,7 +769,7 @@ function drawHorizontalPins(params: HorizontalPinDrawParams): void {
   // Subtle vertical reference guides
   const guideStep = niceGuideValue(bounds.maxAbs);
   if (guideStep > 0 && guideStep < bounds.maxAbs * 0.95) {
-    const guideVals = bounds.hasComparison ? [-guideStep, guideStep] : [guideStep];
+    const guideVals = isSymmetric ? [-guideStep, guideStep] : [guideStep];
     for (const gv of guideVals) {
       const gx = xScale(gv);
       svg.appendChild(
@@ -1032,6 +1054,7 @@ function niceGuideValue(maxAbs: number): number {
 function sortPointsForPins(
   points: readonly IbcsDataPoint[],
   mode: string,
+  polarity: MetricPolarity,
 ): readonly IbcsDataPoint[] {
   if (mode === 'query_order') {
     return points;
@@ -1045,10 +1068,16 @@ function sortPointsForPins(
         return (
           Math.abs(b.variance.deltaAbs ?? 0) - Math.abs(a.variance.deltaAbs ?? 0)
         );
-      default:
-        return (
-          (b.variance.deltaPct ?? -Infinity) - (a.variance.deltaPct ?? -Infinity)
-        );
+      default: {
+        // "Best % variance first": the most favorable variance leads, which
+        // for lower-is-better metrics (costs, rebates) is the most negative.
+        const av = a.variance.deltaPct;
+        const bv = b.variance.deltaPct;
+        if (av == null || bv == null) {
+          return av == null ? (bv == null ? 0 : 1) : -1;
+        }
+        return polarity === 'lower_is_good' ? av - bv : bv - av;
+      }
     }
   });
   return copy;
@@ -1150,6 +1179,9 @@ function buildPinSummary(
   const aggCmp =
     unit.isPercentMetric && cmpCount > 0 ? sumCmp / cmpCount : sumCmp;
   const prefix = unit.isPercentMetric ? 'Avg' : 'Total';
+  if (primCount === 0) {
+    return 'No numeric values';
+  }
   if (!hasComparison || validCount === 0) {
     return `${prefix} ${formatValueWithUnit(aggPrim, unit)} across ${dataset.points.length} items`;
   }

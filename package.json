@@ -1,6 +1,6 @@
 {
   "name": "ibcs-looker-visualizations",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Complete 7-chart IBCS-compliant Looker Custom Visualization Suite (Column, Bar, Pin / Lollipop, Waterfall / Bridge, Line, Table-Chart Matrix, and Decomposition Tree) built with TypeScript and pure SVG.",

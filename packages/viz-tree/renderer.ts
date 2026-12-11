@@ -46,6 +46,12 @@ import {
 
 let treeHatchCounter = 0;
 
+/**
+ * Smallest scale at which the tree is auto-fitted into its tile. Below this the
+ * 11.5px card text drops under ~8px, so the tree scrolls instead of shrinking.
+ */
+const MIN_LEGIBLE_SCALE = 0.7;
+
 /** Persists interactive collapsed branch IDs per chart host across re-renders. */
 const collapsedStateByContainer = new WeakMap<
   HTMLElement,
@@ -125,22 +131,40 @@ export function renderIbcsTree(ctx: IbcsRenderContext): void {
   const cmpLabel = getScenarioLabel(dataset.mapping, cmpCode);
   const acLabel = getScenarioLabel(dataset.mapping, 'AC');
   const fcLabel = getScenarioLabel(dataset.mapping, 'FC');
-  const hasComparison = dataset.mapping.comparisonKey != null;
+  // A KPI formula tree over un-pivoted measures has no scenario comparison:
+  // its measures are the KPIs themselves, not AC / PL / PY series.
+  const isScenarioAware =
+    mode !== 'kpi_formula' || dataset.mapping.shape === 'pivoted_scenario';
+  const hasComparison =
+    isScenarioAware && dataset.mapping.comparisonKey != null;
 
   // --- Optional 3-Line IBCS Header ---
   let headerHeight = 0;
   if (showHeader) {
-    const legendItems: IbcsLegendItem[] = [{scenario: 'AC', label: acLabel}];
-    if (dataset.hasForecast) {
-      legendItems.push({scenario: 'FC', label: fcLabel});
+    const legendItems: IbcsLegendItem[] = [];
+    if (isScenarioAware) {
+      legendItems.push({scenario: 'AC', label: acLabel});
+      if (dataset.hasForecast) {
+        legendItems.push({scenario: 'FC', label: fcLabel});
+      }
+      if (hasComparison) {
+        legendItems.push({scenario: cmpCode, label: cmpLabel});
+      }
     }
-    if (hasComparison) {
-      legendItems.push({scenario: cmpCode, label: cmpLabel});
-    }
-    const defaultTitle =
-      mode === 'kpi_formula'
-        ? `${root.label} ${root.unit.headerUnitLabel} · KPI Decomposition Tree`.trim()
-        : `${root.label} ${unit.headerUnitLabel} · Decomposition Tree`.trim();
+    const rootUnit = mode === 'kpi_formula' ? root.unit : unit;
+    // Skip the unit when the label already states it ("Margin % in %").
+    const unitPart =
+      rootUnit.isPercentMetric && root.label.includes('%')
+        ? ''
+        : rootUnit.headerUnitLabel;
+    const defaultTitle = [
+      root.label,
+      unitPart,
+      '·',
+      mode === 'kpi_formula' ? 'KPI Decomposition Tree' : 'Decomposition Tree',
+    ]
+      .filter((s) => s.length > 0)
+      .join(' ');
     const defaultMsg = buildTreeSummary(root, cmpLabel, hasComparison);
 
     const headerEl = createIbcsHeaderElement({
@@ -196,7 +220,7 @@ export function renderIbcsTree(ctx: IbcsRenderContext): void {
       viewH = layout.totalHeight;
       offsetX = 0;
       offsetY = 0;
-    } else if (fitScale >= 0.48) {
+    } else if (fitScale >= MIN_LEGIBLE_SCALE) {
       // Responsive vector auto-fit: entire tree fits cleanly in tile without clipping
       svgAttrW = availW;
       svgAttrH = availH;
@@ -205,14 +229,31 @@ export function renderIbcsTree(ctx: IbcsRenderContext): void {
       offsetX = Math.round((viewW - layout.totalWidth) / 2);
       offsetY = Math.round((viewH - layout.totalHeight) / 2);
     } else {
-      // Large expanded tree: keep legible scale with smooth scroll centered on root
-      const renderScale = 0.72;
-      svgAttrW = Math.max(availW, Math.round(layout.totalWidth * renderScale));
-      svgAttrH = Math.max(availH, Math.round(layout.totalHeight * renderScale));
-      viewW = Math.max(layout.totalWidth, svgAttrW / renderScale);
-      viewH = Math.max(layout.totalHeight, svgAttrH / renderScale);
-      offsetX = isVertical ? Math.round((viewW - layout.totalWidth) / 2) : 0;
-      offsetY = !isVertical ? Math.round((viewH - layout.totalHeight) / 2) : 0;
+      // Never shrink text below a legible size. Fit the tree along its depth
+      // axis where possible and scroll along its breadth instead.
+      const scrollbarPx = 16;
+      const depthAvail = (isVertical ? availH : availW) - scrollbarPx;
+      const depthTotal = isVertical ? layout.totalHeight : layout.totalWidth;
+      const renderScale = Math.min(
+        1,
+        Math.max(MIN_LEGIBLE_SCALE, depthAvail / Math.max(1, depthTotal)),
+      );
+      svgAttrW = Math.round(
+        Math.max(
+          layout.totalWidth * renderScale,
+          isVertical ? availW : availW - scrollbarPx,
+        ),
+      );
+      svgAttrH = Math.round(
+        Math.max(
+          layout.totalHeight * renderScale,
+          isVertical ? availH - scrollbarPx : availH,
+        ),
+      );
+      viewW = svgAttrW / renderScale;
+      viewH = svgAttrH / renderScale;
+      offsetX = Math.round((viewW - layout.totalWidth) / 2);
+      offsetY = Math.round((viewH - layout.totalHeight) / 2);
     }
 
     const svg = svgEl('svg', {
@@ -272,9 +313,19 @@ export function renderIbcsTree(ctx: IbcsRenderContext): void {
     });
 
     ctx.reportPrintHeight(Math.round(svgAttrH + headerHeight + 20));
-    if (!isPrint && svgAttrH > availH) {
-      const rootScreenY = ((layout.root.y + offsetY + cardH / 2) / viewH) * svgAttrH;
-      scrollWrap.scrollTop = Math.max(0, Math.round(rootScreenY - availH / 2));
+    if (!isPrint) {
+      // When the tree scrolls, open as close to its start as possible (branches
+      // are ranked largest-first) while keeping the root KPI fully in view.
+      const screenScale = svgAttrW / viewW;
+      if (svgAttrH > availH) {
+        const rootBottom =
+          (layout.root.y + offsetY + cardH) * screenScale + 8;
+        scrollWrap.scrollTop = Math.max(0, Math.round(rootBottom - availH));
+      }
+      if (svgAttrW > availW) {
+        const rootRight = (layout.root.x + offsetX + cardW) * screenScale + 8;
+        scrollWrap.scrollLeft = Math.max(0, Math.round(rootRight - availW));
+      }
     }
   };
 
@@ -457,7 +508,8 @@ function drawEdges(
         }),
       );
       if (hasMixedSigns && child.node.operator.length > 0) {
-        drawOperatorBadge(layer, cx, (midY + child.y) / 2, child.node.operator, palette);
+        // Sits just above the child card, clear of the parent's join badge.
+        drawOperatorBadge(layer, cx, child.y - 9, child.node.operator, palette);
       }
       drawEdges(layer, child, isVertical, palette);
     }
@@ -526,7 +578,8 @@ function drawEdges(
       }),
     );
     if (hHasMixedSigns && child.node.operator.length > 0) {
-      drawOperatorBadge(layer, (midX + child.x) / 2, cy, child.node.operator, palette);
+      // Sits just left of the child card, clear of the parent's join badge.
+      drawOperatorBadge(layer, child.x - 11, cy, child.node.operator, palette);
     }
     drawEdges(layer, child, isVertical, palette);
   }
@@ -733,7 +786,10 @@ function drawNodes(params: DrawNodesParams): void {
   }
 
   // Row 3: Inline IBCS micro-bar comparing AC/FC vs PY/PL on shared magnitude scale
-  const isNonAdditiveRatio = node.unit.isPercentMetric || Boolean(node.isRatioMetric);
+  const isNonAdditiveRatio =
+    node.unit.isPercentMetric ||
+    Boolean(node.isRatioMetric) ||
+    Boolean(node.isNonAdditive);
   if (showNodeBars && !isNonAdditiveRatio) {
     const barX = x + 10;
     const barW = width - 20;
@@ -903,7 +959,11 @@ function drawNodes(params: DrawNodesParams): void {
 
 function computeMaxNodeMagnitude(pos: PositionedNode): number {
   let maxVal = 0;
-  if (!pos.node.unit.isPercentMetric && !pos.node.isRatioMetric) {
+  if (
+    !pos.node.unit.isPercentMetric &&
+    !pos.node.isRatioMetric &&
+    !pos.node.isNonAdditive
+  ) {
     if (pos.node.primaryValue != null) {
       maxVal = Math.max(maxVal, Math.abs(pos.node.primaryValue));
     }
@@ -946,7 +1006,10 @@ function buildTreeSummary(
   const valStr =
     root.primaryValue != null ? formatNodeValue(root.primaryValue, root) : '—';
   if (!hasComparison || root.variance.deltaAbs == null) {
-    return `${root.label}: ${valStr} (${root.children.length} direct drivers)`;
+    const driverCount = root.children.length;
+    return driverCount === 0
+      ? `${root.label}: ${valStr}`
+      : `${root.label}: ${valStr} (${driverCount} direct driver${driverCount === 1 ? '' : 's'})`;
   }
   if (root.unit.isPercentMetric) {
     return `${root.label}: ${valStr} (${formatSignedDelta(root.variance.deltaAbs, root.unit)} vs ${cmpLabel})`;

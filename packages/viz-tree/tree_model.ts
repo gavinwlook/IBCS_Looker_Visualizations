@@ -44,7 +44,10 @@ export interface IbcsTreeNode {
   readonly operator: TreeOperator;
   readonly childJoinOperator: TreeOperator;
   readonly unit: UnitScaleContext;
+  /** Unit-less multiplier displayed as `0.80×` (e.g. asset turnover). */
   readonly isRatioMetric?: boolean;
+  /** Percentage, ratio or average: never summed or drawn on the shared bar scale. */
+  readonly isNonAdditive?: boolean;
   readonly point?: IbcsDataPoint;
   readonly children: readonly IbcsTreeNode[];
 }
@@ -115,6 +118,12 @@ export function buildDimensionTree(params: {
 }): IbcsTreeNode {
   const {dataset, config, unit} = params;
   const polarity = getMetricPolarity(config);
+  // Percentages, ratios and averages cannot be summed across categories.
+  const semantics = classifyMeasureSemantics(
+    dataset.mapping.primaryMeasureField,
+    dataset.allNumericValues,
+  );
+  const nonAdditive = semantics.isNonAdditive;
   const maxBranches = Math.max(2, getConfigNumber(config, 'max_branches', 6));
   const maxDepth = Math.min(4, Math.max(1, dataset.dimensions.length));
   const rawShort = dataset.mapping.primaryMeasureField?.label_short ?? '';
@@ -153,9 +162,9 @@ export function buildDimensionTree(params: {
       }
     }
     const prim =
-      countP === 0 ? null : unit.isPercentMetric ? sumP / countP : sumP;
+      countP === 0 ? null : nonAdditive ? sumP / countP : sumP;
     const cmp =
-      countC === 0 ? null : unit.isPercentMetric ? sumC / countC : sumC;
+      countC === 0 ? null : nonAdditive ? sumC / countC : sumC;
     return {prim, cmp, scenario: !hasAc && hasFc ? 'FC' : 'AC'};
   };
 
@@ -205,7 +214,7 @@ export function buildDimensionTree(params: {
     const children: IbcsTreeNode[] = visible.map((entry, idx) => {
       const nodeId = `${idPrefix}/${idx}:${entry.label}`;
       const sharePct =
-        !unit.isPercentMetric &&
+        !nonAdditive &&
         entry.agg.prim != null &&
         parentPrim != null &&
         Math.abs(parentPrim) > 1e-9
@@ -226,10 +235,12 @@ export function buildDimensionTree(params: {
         comparisonValue: entry.agg.cmp,
         variance: computeVariance(entry.agg.prim, entry.agg.cmp, polarity),
         shareOfParentPct: sharePct,
-        operator: unit.isPercentMetric ? '' : '+',
+        operator: nonAdditive ? '' : '+',
         childJoinOperator:
-          subChildren.length > 0 && !unit.isPercentMetric ? '+' : '',
+          subChildren.length > 0 && !nonAdditive ? '+' : '',
         unit,
+        isRatioMetric: semantics.isRatioMetric,
+        isNonAdditive: nonAdditive,
         point: entry.bucket.length === 1 ? entry.bucket[0] : undefined,
         children: subChildren,
       };
@@ -238,7 +249,7 @@ export function buildDimensionTree(params: {
     if (overflow.length > 0) {
       const agg = aggregatePoints(overflow);
       const sharePct =
-        !unit.isPercentMetric &&
+        !nonAdditive &&
         agg.prim != null &&
         parentPrim != null &&
         Math.abs(parentPrim) > 1e-9
@@ -253,9 +264,11 @@ export function buildDimensionTree(params: {
         comparisonValue: agg.cmp,
         variance: computeVariance(agg.prim, agg.cmp, polarity),
         shareOfParentPct: sharePct,
-        operator: unit.isPercentMetric ? '' : '+',
+        operator: nonAdditive ? '' : '+',
         childJoinOperator: '',
         unit,
+        isRatioMetric: semantics.isRatioMetric,
+        isNonAdditive: nonAdditive,
         children: [],
       });
     }
@@ -267,17 +280,19 @@ export function buildDimensionTree(params: {
   const rootChildren = buildLevel(dataset.points, 0, rootAgg.prim, 'root');
   return {
     id: 'root',
-    label: `Total ${rootMeasureLabel}`,
+    label: `${nonAdditive ? 'Avg' : 'Total'} ${rootMeasureLabel}`,
     depth: 0,
     primaryValue: rootAgg.prim,
     primaryScenario: rootAgg.scenario,
     comparisonValue: rootAgg.cmp,
     variance: computeVariance(rootAgg.prim, rootAgg.cmp, polarity),
-    shareOfParentPct: unit.isPercentMetric ? null : 100,
+    shareOfParentPct: nonAdditive ? null : 100,
     operator: '',
     childJoinOperator:
-      rootChildren.length > 0 && !unit.isPercentMetric ? '+' : '',
+      rootChildren.length > 0 && !nonAdditive ? '+' : '',
     unit,
+    isRatioMetric: semantics.isRatioMetric,
+    isNonAdditive: nonAdditive,
     children: rootChildren,
   };
 }
@@ -290,6 +305,7 @@ interface MeasureMetric {
   readonly comparisonValue: number | null;
   readonly unit: UnitScaleContext;
   readonly isRatioMetric: boolean;
+  readonly isNonAdditive: boolean;
   readonly isDeduction: boolean;
 }
 
@@ -374,12 +390,8 @@ function extractMeasureMetrics(
   return dataset.measures.map((field) => {
     const label = cleanMeasureLabel(field);
     const normLabel = normalizeMetricName(label);
-    const isRatioLike = isFieldPercentOrRatio(field, normLabel);
-
-    let sumP = 0;
-    let countP = 0;
-    let sumC = 0;
-    let countC = 0;
+    const primRowValues: number[] = [];
+    const cmpRowValues: number[] = [];
 
     for (const row of data) {
       const pVal = isPivoted
@@ -387,20 +399,25 @@ function extractMeasureMetrics(
           (fcKey != null ? getNumericValue(row, field.name, fcKey) : null)
         : getNumericValue(row, field.name);
       if (pVal != null) {
-        sumP += pVal;
-        countP += 1;
+        primRowValues.push(pVal);
       }
       if (isPivoted && cmpKey != null) {
         const cVal = getNumericValue(row, field.name, cmpKey);
         if (cVal != null) {
-          sumC += cVal;
-          countC += 1;
+          cmpRowValues.push(cVal);
         }
       }
     }
 
-    const prim = countP === 0 ? null : isRatioLike ? sumP / countP : sumP;
-    const cmp = countC === 0 ? null : isRatioLike ? sumC / countC : sumC;
+    // Absolute measures are summed across rows; only genuine percentages,
+    // ratios and averages are averaged. A label such as "Gross Margin" or
+    // "Turnover" alone is not evidence of a ratio.
+    const semantics = classifyMeasureSemantics(field, [
+      ...primRowValues,
+      ...cmpRowValues,
+    ]);
+    const prim = aggregateRowValues(primRowValues, semantics.isNonAdditive);
+    const cmp = aggregateRowValues(cmpRowValues, semantics.isNonAdditive);
     const values = [prim, cmp].filter((v): v is number => v != null);
     const unit = resolveUnitScale({
       values,
@@ -417,7 +434,8 @@ function extractMeasureMetrics(
       primaryValue: prim,
       comparisonValue: cmp,
       unit,
-      isRatioMetric: isRatioLike && !unit.isPercentMetric,
+      isRatioMetric: semantics.isRatioMetric,
+      isNonAdditive: semantics.isNonAdditive,
       isDeduction,
     };
   });
@@ -510,11 +528,6 @@ function assembleFromEquations(
       visited.delete(normKey);
     }
 
-    const effPolarity: MetricPolarity =
-      operator === '−' || operator === '÷'
-        ? invertPolarity(basePolarity)
-        : basePolarity;
-
     const unit =
       metric?.unit ??
       resolveUnitScale({values: [], mode: 'auto'});
@@ -530,16 +543,18 @@ function assembleFromEquations(
       primaryValue: metric?.primaryValue ?? null,
       primaryScenario: 'AC',
       comparisonValue: metric?.comparisonValue ?? null,
-      variance: computeVariance(
+      variance: computeOperandVariance(
         metric?.primaryValue ?? null,
         metric?.comparisonValue ?? null,
-        effPolarity,
+        operator,
+        basePolarity,
       ),
       shareOfParentPct: sharePct,
       operator,
       childJoinOperator: eq?.joinOperator ?? '',
       unit,
       isRatioMetric: metric?.isRatioMetric ?? false,
+      isNonAdditive: metric?.isNonAdditive ?? false,
       children: childNodes,
     };
   };
@@ -576,16 +591,18 @@ function tryBuildDupontTree(
     primaryValue: m.primaryValue,
     primaryScenario: 'AC',
     comparisonValue: m.comparisonValue,
-    variance: computeVariance(
+    variance: computeOperandVariance(
       m.primaryValue,
       m.comparisonValue,
-      op === '÷' || op === '−' ? invertPolarity(polarity) : polarity,
+      op,
+      polarity,
     ),
     shareOfParentPct: null,
     operator: op,
     childJoinOperator: joinOp,
     unit: m.unit,
     isRatioMetric: m.isRatioMetric,
+    isNonAdditive: m.isNonAdditive,
     children,
   });
 
@@ -652,7 +669,6 @@ function buildAccountEquationTree(
 
   const children: IbcsTreeNode[] = componentMetrics.map((m, idx) => {
     const op: TreeOperator = m.isDeduction ? '−' : '+';
-    const childPolarity = m.isDeduction ? invertPolarity(polarity) : polarity;
     return {
       id: `kpi:1:${idx}:${m.field.name}`,
       label: m.label,
@@ -660,10 +676,11 @@ function buildAccountEquationTree(
       primaryValue: m.primaryValue,
       primaryScenario: 'AC',
       comparisonValue: m.comparisonValue,
-      variance: computeVariance(
+      variance: computeOperandVariance(
         m.primaryValue,
         m.comparisonValue,
-        childPolarity,
+        op,
+        polarity,
       ),
       shareOfParentPct: computeSharePct(
         m.primaryValue,
@@ -674,6 +691,7 @@ function buildAccountEquationTree(
       childJoinOperator: '',
       unit: m.unit,
       isRatioMetric: m.isRatioMetric,
+      isNonAdditive: m.isNonAdditive,
       children: [],
     };
   });
@@ -696,6 +714,7 @@ function buildAccountEquationTree(
     childJoinOperator: children.length > 0 ? (hasDeduction ? '−' : '+') : '',
     unit: rootMetric.unit,
     isRatioMetric: rootMetric.isRatioMetric,
+    isNonAdditive: rootMetric.isNonAdditive,
     children,
   };
 }
@@ -748,11 +767,113 @@ function normalizeMetricName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function isFieldPercentOrRatio(field: LookerField, normLabel: string): boolean {
-  const fmt = `${field.value_format ?? ''} ${field.value_format_name ?? ''}`.toLowerCase();
-  return (
-    fmt.includes('percent') ||
-    fmt.includes('%') ||
-    /\b(pct|percent|margin|ratio|roa|roe|roic|turnover|rate)\b/.test(normLabel)
+/** Looker measure types that are safe to sum across rows. */
+const ADDITIVE_MEASURE_TYPES: ReadonlySet<string> = new Set([
+  'sum',
+  'sum_distinct',
+  'count',
+  'count_distinct',
+  'running_total',
+]);
+
+/** Looker measure types that must never be summed across rows. */
+const NON_ADDITIVE_MEASURE_TYPES: ReadonlySet<string> = new Set([
+  'average',
+  'average_distinct',
+  'median',
+  'median_distinct',
+  'min',
+  'max',
+  'percent_of_total',
+  'percent_of_previous',
+]);
+
+const RATIO_LABEL_PATTERN =
+  /\b(pct|percent|margin|ratio|roa|roe|roic|turnover|rate|multiple|multiplier|leverage)\b/;
+
+/** Describes how a measure combines across rows and how it is displayed. */
+export interface MeasureSemantics {
+  /** True when summing across rows is meaningless (percentage, ratio, average). */
+  readonly isNonAdditive: boolean;
+  /** True for unit-less multipliers displayed as `0.80×`. */
+  readonly isRatioMetric: boolean;
+}
+
+/**
+ * Classifies a measure as additive or non-additive.
+ *
+ * Evidence is weighed in order of reliability: an explicit percent format,
+ * then the LookML measure type, and only then the label. A ratio-sounding label
+ * ("Gross Margin", "Turnover", "Rate") counts as a ratio only for small,
+ * unit-less values, because the same words routinely name absolute currency
+ * amounts that must be summed.
+ */
+export function classifyMeasureSemantics(
+  field: LookerField | undefined,
+  rowValues: readonly number[],
+): MeasureSemantics {
+  const probe = resolveUnitScale({
+    values: rowValues,
+    mode: 'auto',
+    measureField: field,
+  });
+  if (probe.isPercentMetric) {
+    return {isNonAdditive: true, isRatioMetric: false};
+  }
+  const measureType = (field?.type ?? '').toLowerCase();
+  if (ADDITIVE_MEASURE_TYPES.has(measureType)) {
+    return {isNonAdditive: false, isRatioMetric: false};
+  }
+  const normLabel = normalizeMetricName(
+    field?.label_short || field?.label || field?.name || '',
+  );
+  const isSmallAndUnitless =
+    rowValues.length > 0 &&
+    probe.unitSuffix.length === 0 &&
+    rowValues.every((v) => Math.abs(v) < 100);
+  const isRatioMetric =
+    isSmallAndUnitless && RATIO_LABEL_PATTERN.test(normLabel);
+  return {
+    isNonAdditive: isRatioMetric || NON_ADDITIVE_MEASURE_TYPES.has(measureType),
+    isRatioMetric,
+  };
+}
+
+function aggregateRowValues(
+  values: readonly number[],
+  isNonAdditive: boolean,
+): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  let total = 0;
+  for (const v of values) {
+    total += v;
+  }
+  return isNonAdditive ? total / values.length : total;
+}
+
+/**
+ * Variance of a formula operand, colored by its effect on the parent KPI.
+ *
+ * Deductions (`−`) invert polarity: a higher cost is unfavorable. Divisors
+ * (`÷`) are reported neutrally: a larger denominator is not good or bad
+ * performance in itself, and the same metric frequently appears elsewhere in
+ * the tree as a numerator, where it would otherwise carry the opposite color.
+ */
+function computeOperandVariance(
+  primary: number | null,
+  comparison: number | null,
+  operator: TreeOperator,
+  polarity: MetricPolarity,
+): VarianceResult {
+  if (operator === '÷') {
+    const raw = computeVariance(primary, comparison, polarity);
+    return {deltaAbs: raw.deltaAbs, deltaPct: raw.deltaPct, isFavorable: null};
+  }
+  return computeVariance(
+    primary,
+    comparison,
+    operator === '−' ? invertPolarity(polarity) : polarity,
   );
 }

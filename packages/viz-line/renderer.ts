@@ -38,6 +38,7 @@ import {
   resolveUnitScale,
   scaleBand,
   scaleLinear,
+  selectCategoryLabelIndices,
   svgEl,
   truncateLabel,
   type IbcsDataPoint,
@@ -372,6 +373,14 @@ function drawLineSvg(params: DrawLineSvgParams): void {
     .paddingOuter(0.06);
   const bw = xBand.bandwidth();
   const xTickStride = bw < 36 ? Math.ceil(36 / Math.max(8, bw)) : 1;
+  // Long period labels (e.g. `2026-04`) are thinned rather than truncated.
+  const xLabels = selectCategoryLabelIndices({
+    labels: points.map((p) => p.category),
+    bandStep: xBand.step(),
+    fontSize: compact ? 9.5 : IBCS_TYPOGRAPHY.axisSize,
+    minStride: xTickStride,
+    alwaysShowLast: true,
+  });
 
   // Primary Y scale
   const span = Math.max(1e-9, bounds.maxVal - bounds.minVal);
@@ -450,10 +459,15 @@ function drawLineSvg(params: DrawLineSvgParams): void {
     );
   }
 
-  // Subtle Y guide ticks for continuous line readability
-  const guideTickCount = compact ? 2 : 3;
-  for (let t = 1; t <= guideTickCount; t++) {
-    const val = domMin + ((domMax - domMin) * t) / (guideTickCount + 0.5);
+  // Subtle Y guides at round values of the displayed unit (e.g. 50 / 100 / 150).
+  const guideValues = computeNiceGuideValues(
+    domMin,
+    domMax,
+    unit.divisor,
+    compact ? 2 : 3,
+    bounds.startAtZero ? 0 : null,
+  );
+  for (const val of guideValues) {
     const gy = yPrim(val);
     svg.appendChild(
       svgEl('line', {
@@ -562,39 +576,68 @@ function drawLineSvg(params: DrawLineSvgParams): void {
     drawVarianceBandShading(svg, points, xBand, bw, yPrim, palette, polarity);
   }
 
-  // --- Continuous Polyline Paths (Reference behind, AC & FC in front) ---
-  const refCoords: {readonly x: number; readonly y: number}[] = [];
-  const acCoords: {readonly x: number; readonly y: number}[] = [];
-  const fcCoords: {readonly x: number; readonly y: number}[] = [];
+  // --- Polyline Paths (Reference behind, AC & FC in front) ---
+  // A period without a value breaks the line: joining its neighbours would
+  // silently interpolate data that does not exist.
+  type Coord = {readonly x: number; readonly y: number};
+  const refRuns: Coord[][] = [[]];
+  const acRuns: Coord[][] = [[]];
+  const fcRuns: Coord[][] = [[]];
+  const endRun = (runs: Coord[][]): void => {
+    if (runs[runs.length - 1].length > 0) {
+      runs.push([]);
+    }
+  };
+  let prevPrimary: {
+    readonly coord: Coord;
+    readonly scenario: 'AC' | 'FC';
+  } | null = null;
 
-  for (let i = 0; i < points.length; i++) {
-    const pt = points[i];
+  for (const pt of points) {
     const cx = (xBand(`${pt.index}:${pt.category}`) ?? marginLeft) + bw / 2;
     if (hasComparison && pt.comparisonValue != null) {
-      refCoords.push({x: cx, y: yPrim(pt.comparisonValue)});
+      refRuns[refRuns.length - 1].push({x: cx, y: yPrim(pt.comparisonValue)});
+    } else {
+      endRun(refRuns);
     }
-    if (pt.primaryValue != null) {
-      const coord = {x: cx, y: yPrim(pt.primaryValue)};
-      if (pt.primaryScenario === 'AC') {
-        acCoords.push(coord);
-      } else {
-        if (fcCoords.length === 0 && panelFcStart === i && acCoords.length > 0) {
-          fcCoords.push(acCoords[acCoords.length - 1]);
-        }
-        fcCoords.push(coord);
+    if (pt.primaryValue == null) {
+      endRun(acRuns);
+      endRun(fcRuns);
+      prevPrimary = null;
+      continue;
+    }
+    const coord: Coord = {x: cx, y: yPrim(pt.primaryValue)};
+    if (pt.primaryScenario === 'AC') {
+      endRun(fcRuns);
+      acRuns[acRuns.length - 1].push(coord);
+    } else {
+      const fcRun = fcRuns[fcRuns.length - 1];
+      // Seamless AC -> FC handoff: the forecast line starts at the last actual.
+      if (
+        fcRun.length === 0 &&
+        prevPrimary != null &&
+        prevPrimary.scenario === 'AC'
+      ) {
+        fcRun.push(prevPrimary.coord);
       }
+      endRun(acRuns);
+      fcRun.push(coord);
     }
+    prevPrimary = {coord, scenario: pt.primaryScenario};
   }
 
-  const toPath = (coords: readonly {readonly x: number; readonly y: number}[]): string =>
+  const toPath = (coords: readonly Coord[]): string =>
     coords
       .map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
       .join(' ');
 
-  if (refCoords.length >= 2) {
+  for (const run of refRuns) {
+    if (run.length < 2) {
+      continue;
+    }
     svg.appendChild(
       svgEl('path', {
-        d: toPath(refCoords),
+        d: toPath(run),
         fill: 'none',
         stroke: cmpCode === 'PL' ? palette.planStroke : palette.priorYearFill,
         'stroke-width': cmpCode === 'PL' ? 1.5 : 1.8,
@@ -602,20 +645,26 @@ function drawLineSvg(params: DrawLineSvgParams): void {
       }),
     );
   }
-  if (acCoords.length >= 2) {
+  for (const run of acRuns) {
+    if (run.length < 2) {
+      continue;
+    }
     svg.appendChild(
       svgEl('path', {
-        d: toPath(acCoords),
+        d: toPath(run),
         fill: 'none',
         stroke: palette.actualFill,
         'stroke-width': 2.5,
       }),
     );
   }
-  if (fcCoords.length >= 2) {
+  for (const run of fcRuns) {
+    if (run.length < 2) {
+      continue;
+    }
     svg.appendChild(
       svgEl('path', {
-        d: toPath(fcCoords),
+        d: toPath(run),
         fill: 'none',
         stroke: palette.forecastStroke,
         'stroke-width': 2.2,
@@ -633,8 +682,7 @@ function drawLineSvg(params: DrawLineSvgParams): void {
     const x0 = xBand(`${pt.index}:${pt.category}`) ?? marginLeft;
     const cx = x0 + bw / 2;
     const dimmed = isPointCrossfilterDimmed(pt, isCrossfilterEnabled);
-    const showXTick =
-      i === 0 || i === points.length - 1 || i % xTickStride === 0;
+    const showXTick = xLabels.visible.has(i);
 
     const group = svgEl('g', {style: 'cursor:pointer;'});
     const hitRect = svgEl('rect', {
@@ -818,7 +866,7 @@ function drawLineSvg(params: DrawLineSvgParams): void {
             'font-size': compact ? 9.5 : IBCS_TYPOGRAPHY.axisSize,
             'font-style': pt.primaryScenario === 'FC' ? 'italic' : 'normal',
           },
-          truncateLabel(pt.category, bw < 40 ? 6 : 12),
+          truncateLabel(pt.category, xLabels.maxChars),
         ),
       );
     }
@@ -938,6 +986,46 @@ function drawVarianceBandShading(
     }
   }
   svg.appendChild(shadeGroup);
+}
+
+/**
+ * Returns guide-line values that are round numbers in the displayed unit,
+ * strictly inside the axis domain and excluding the baseline itself.
+ */
+function computeNiceGuideValues(
+  domMin: number,
+  domMax: number,
+  unitDivisor: number,
+  targetCount: number,
+  baselineValue: number | null,
+): readonly number[] {
+  const divisor = unitDivisor > 0 ? unitDivisor : 1;
+  const lo = domMin / divisor;
+  const hi = domMax / divisor;
+  const span = hi - lo;
+  if (!Number.isFinite(span) || span <= 0) {
+    return [];
+  }
+  const rawStep = span / (targetCount + 1);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const fraction = rawStep / magnitude;
+  const step =
+    (fraction > 5 ? 10 : fraction > 2 ? 5 : fraction > 1 ? 2 : 1) * magnitude;
+
+  const values: number[] = [];
+  const firstIdx = Math.ceil((lo + span * 0.04) / step);
+  const lastIdx = Math.floor((hi - span * 0.03) / step);
+  for (let k = firstIdx; k <= lastIdx; k++) {
+    const scaled = k * step;
+    if (
+      baselineValue != null &&
+      Math.abs(scaled - baselineValue / divisor) < step * 1e-6
+    ) {
+      continue;
+    }
+    values.push(scaled * divisor);
+  }
+  return values;
 }
 
 function selectLabelIndices(
@@ -1066,9 +1154,20 @@ function buildLineSummary(
     }
   }
 
-  const trendPart = unit.isPercentMetric
-    ? `${first.category}: ${formatScaledValue(startVal, unit)} → ${last.category}: ${formatScaledValue(endVal, unit)} (${formatSignedDelta(trendDelta, unit)})`
-    : `${first.category}: ${formatScaledValue(startVal, unit)} → ${last.category}: ${formatValueWithUnit(endVal, unit)} (${formatSignedPercent(trendPct)})`;
+  let trendPart: string;
+  if (validPts.length === 1) {
+    trendPart = `${first.category}: ${formatValueWithUnit(startVal, unit)}`;
+  } else if (unit.isPercentMetric) {
+    trendPart = `${first.category}: ${formatScaledValue(startVal, unit)} → ${last.category}: ${formatScaledValue(endVal, unit)} (${formatSignedDelta(trendDelta, unit)})`;
+  } else {
+    // A relative change is only meaningful from a positive base to a
+    // non-negative end value; otherwise report the absolute change.
+    const changeText =
+      trendPct != null && startVal > 0 && endVal >= 0
+        ? formatSignedPercent(trendPct)
+        : formatSignedDelta(trendDelta, unit);
+    trendPart = `${first.category}: ${formatScaledValue(startVal, unit)} → ${last.category}: ${formatValueWithUnit(endVal, unit)} (${changeText})`;
+  }
 
   if (cmpCount === 0) {
     return `${trendPart} across ${validPts.length} periods`;

@@ -36,6 +36,7 @@ import {
   scaleBand,
   scaleLinear,
   svgEl,
+  selectCategoryLabelIndices,
   truncateLabel,
   type IbcsLegendItem,
   type IbcsPalette,
@@ -148,6 +149,12 @@ export function renderTimeSeries(ctx: IbcsRenderContext): void {
 
   const bandwidth = xBand.bandwidth();
   const labelStride = bandwidth < 34 ? Math.ceil(34 / Math.max(10, bandwidth)) : 1;
+  // Long period labels (e.g. `2026-04`) are thinned rather than truncated.
+  const categoryLabels = selectCategoryLabelIndices({
+    labels: points.map((p) => p.category),
+    bandStep: xBand.step(),
+    minStride: labelStride,
+  });
   const denseLabelFontSize =
     bandwidth < 44 ? 9.5 : IBCS_TYPOGRAPHY.labelSize;
 
@@ -586,7 +593,7 @@ export function renderTimeSeries(ctx: IbcsRenderContext): void {
     }
 
     // X-Axis Category Label
-    if (showLabel) {
+    if (categoryLabels.visible.has(i)) {
       colGroup.appendChild(
         svgEl(
           'text',
@@ -598,7 +605,7 @@ export function renderTimeSeries(ctx: IbcsRenderContext): void {
             'font-size': IBCS_TYPOGRAPHY.axisSize,
             'font-style': pt.primaryScenario === 'FC' ? 'italic' : 'normal',
           },
-          truncateLabel(pt.category, bandwidth < 44 ? 6 : 12),
+          truncateLabel(pt.category, categoryLabels.maxChars),
         ),
       );
     }

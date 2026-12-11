@@ -529,3 +529,65 @@ export function truncateLabel(label: string, maxChars: number): string {
   }
   return `${label.slice(0, Math.max(1, maxChars - 1))}…`;
 }
+
+/** Result of {@link selectCategoryLabelIndices}. */
+export interface CategoryLabelSelection {
+  /** Indices of the category labels that should be rendered. */
+  readonly visible: ReadonlySet<number>;
+  /** Effective stride between rendered labels. */
+  readonly stride: number;
+  /** Maximum characters to keep when truncating a rendered label. */
+  readonly maxChars: number;
+}
+
+/**
+ * Selects which labels of a dense category axis to render so the longest label
+ * fits without overlapping its neighbours.
+ *
+ * Dense axes are thinned (every Nth label) instead of truncated: truncating
+ * time labels such as `2026-04` to a fixed width removes exactly the part that
+ * distinguishes one period from the next.
+ */
+export function selectCategoryLabelIndices(options: {
+  readonly labels: readonly string[];
+  /** Distance in px between the centers of two neighbouring bands. */
+  readonly bandStep: number;
+  readonly fontSize?: number;
+  /** Lower bound for the stride (e.g. a stride already required by markers). */
+  readonly minStride?: number;
+  readonly maxChars?: number;
+  /** Keeps the final label, dropping earlier labels that would collide with it. */
+  readonly alwaysShowLast?: boolean;
+}): CategoryLabelSelection {
+  const {
+    labels,
+    bandStep,
+    fontSize = IBCS_TYPOGRAPHY.axisSize,
+    minStride = 1,
+    maxChars = 14,
+    alwaysShowLast = false,
+  } = options;
+
+  let longest = 0;
+  for (const label of labels) {
+    longest = Math.max(longest, Math.min(maxChars, label.length));
+  }
+  const neededPx = longest * fontSize * 0.58 + 8;
+  const fitStride = Math.max(1, Math.ceil(neededPx / Math.max(1, bandStep)));
+  const stride = Math.max(1, Math.round(minStride), fitStride);
+
+  const visible = new Set<number>();
+  for (let i = 0; i < labels.length; i += stride) {
+    visible.add(i);
+  }
+  const last = labels.length - 1;
+  if (alwaysShowLast && last > 0 && !visible.has(last)) {
+    for (const idx of Array.from(visible)) {
+      if (idx !== 0 && last - idx < fitStride) {
+        visible.delete(idx);
+      }
+    }
+    visible.add(last);
+  }
+  return {visible, stride, maxChars};
+}
